@@ -175,9 +175,13 @@ message names the limit and the wait is yours to plan.
   and sends the request once more. A new session starts on the default account, so the node
   first selects the account the request was sent on and reads it back from the broker; if
   that cannot be done or confirmed, the request is **not** sent again and the node reports
-  the authentication failure. A retried order never lands on another account.
-- **Wait for Confirmation**: if the order was sent but its confirmation cannot be read, the
-  result keeps the `dealReference` and carries `confirmation.status` `UNKNOWN` instead of
+  the authentication failure. A retried order never lands on another account. After such a
+  failure — and after any new login, for example when a session has expired between two
+  executions — the session is on the default account again: run **Session → Switch
+  Account** before further requests that are meant for another account, also before n8n's
+  own **Retry On Fail** repeats the node.
+- **Wait for Confirmation** (the option of Position → Open and Order → Create): if the order
+  was sent but its confirmation cannot be read, the result keeps the `dealReference` and carries `confirmation.status` `UNKNOWN` instead of
   failing — check your positions and orders before repeating the order.
 - **Stream disconnects**: the server closes a connection after 5 minutes without a message
   in either direction (the 60-second ping prevents that), with code `4500` when it cannot

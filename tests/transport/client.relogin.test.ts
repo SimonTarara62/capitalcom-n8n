@@ -294,7 +294,8 @@ describe('concurrent requests', () => {
 		await Promise.all([first, second]);
 
 		expect(api.count('POST', '/workingorders')).toBe(1);
-		expect(api.calls.at(-1)!.cst ?? api.calls.at(-2)!.cst).toBe('NEW');
+		const parked = api.calls.find((c) => c.method === 'POST' && c.path === '/workingorders')!;
+		expect(parked.cst).toBe('NEW');
 		expect(api.count('POST', '/session')).toBe(1);
 	});
 
