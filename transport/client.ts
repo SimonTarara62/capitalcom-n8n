@@ -83,10 +83,11 @@ export class CapitalClient {
 	 */
 	private renewal: Promise<SessionTokens> | null = null;
 	/**
-	 * True while the renewal in flight is a switchAccount. Others wait for it as well,
-	 * but its failure is its own: a refused switch says nothing about their requests.
+	 * The renewal of the latest switchAccount. While it is the one in flight, others
+	 * wait for it as for a login, but its failure is its own: a refused switch says
+	 * nothing about their requests. Compared by identity, so nothing has to be cleared.
 	 */
-	private switching = false;
+	private switchRenewal: Promise<SessionTokens> | null = null;
 
 	constructor(opts: CapitalClientOptions) {
 		this.creds = opts.credentials;
@@ -283,7 +284,7 @@ export class CapitalClient {
 			const inFlight = this.renewal;
 			if (!inFlight) break;
 			// A login or restore in flight is shared; request() checks its account.
-			if (!this.switching) return inFlight;
+			if (inFlight !== this.switchRenewal) return inFlight;
 			await inFlight.catch(() => undefined);
 		}
 		const current = this.store.get();
@@ -344,7 +345,7 @@ export class CapitalClient {
 			const inFlight = this.renewal;
 			if (inFlight) {
 				const before = this.store.get()?.cst;
-				if (options.anyAccount || this.switching) await inFlight.catch(() => undefined);
+				if (options.anyAccount || inFlight === this.switchRenewal) await inFlight.catch(() => undefined);
 				else await inFlight; // a login that fails is this caller's failure too
 				// A new session that arrived meanwhile is as new as a forced login would be.
 				if (this.store.get()?.cst !== before) force = false;
@@ -510,10 +511,8 @@ export class CapitalClient {
 			this.store.set(current);
 			return current;
 		});
-		this.switching = true;
-		await switched.finally(() => {
-			this.switching = false;
-		});
+		this.switchRenewal = switched;
+		await switched;
 		return body;
 	}
 

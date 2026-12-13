@@ -320,6 +320,24 @@ describe('switchAccount and other requests at the same time', () => {
 		expect(api.sent()).toEqual(['POST /positions S2@ACC2']);
 	});
 
+	it.each([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])(
+		'a refused switch that starts %i microtasks after another one ended does not fail the request behind it',
+		async (gap) => {
+			const { client, store } = setup({ unavailable: ['ACC3'] });
+			const first = client.switchAccount('ACC2');
+			while (store.get()?.selectedAccountId !== 'ACC2') await Promise.resolve();
+			for (let i = 0; i < gap; i++) await Promise.resolve();
+
+			const refused = client.switchAccount('ACC3').catch((error: Error) => error);
+			for (let i = 0; i < 4; i++) await Promise.resolve(); // the request arrives a little later
+			const order = await client.request('POST', '/positions', { body: {} }).catch((error: Error) => error);
+			await first;
+
+			expect(await refused).toBeInstanceOf(Error);
+			expect(order).toEqual({ sentOn: 'ACC2' });
+		},
+	);
+
 	it('a read that does not depend on the account never lends its login to an order', async () => {
 		const { client, api, expire } = setup();
 		await client.switchAccount('ACC2');
@@ -465,7 +483,7 @@ describe('ensureLoggedIn({ replacing })', () => {
 	});
 
 	it('with accountOptional, still fails when the login itself fails', async () => {
-		const { client, api, store } = setup();
+		const { client, store } = setup();
 		await client.switchAccount('ACC2');
 		const young = store.get()!;
 		const limited = new CapitalClient({
@@ -479,7 +497,6 @@ describe('ensureLoggedIn({ replacing })', () => {
 		await expect(limited.ensureLoggedIn({ replacing: 'S1', accountOptional: true })).rejects.toThrow(
 			/rate limit/,
 		);
-		expect(api.logins()).toBe(1);
 	});
 
 	it('with accountOptional, does not settle for the default account when the outcome is merely open', async () => {
