@@ -38,6 +38,9 @@ the node follows them.
 - **Market → Get Sentiment and Market → Search by EPICs** split lists of more than 50 items
   into requests of 50 and merge the answers, instead of the broker's
   `error.too-many.epics`.
+- **Market → Search by EPICs with Simplify on** returned an empty list: the broker answers a
+  lookup by EPIC under `marketDetails`, which Simplify did not read. The looked-up markets
+  are now returned in the simplified shape, all of them (Limit bounds a search by term).
 - **Wait for Confirmation** on Position → Open and Order → Create: when the order was sent
   but its confirmation cannot be read, the result keeps the `dealReference` and carries
   `confirmation.status` `UNKNOWN` with an explanation, instead of an error that hid the

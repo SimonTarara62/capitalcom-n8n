@@ -45,6 +45,18 @@ describeIfCreds('integration: limits of the Open API on demo', () => {
 		expect((out.marketDetails ?? []).map((d) => d.instrument.epic).sort()).toEqual([...epics].sort());
 	});
 
+	it('Market → Search by 51 EPICs with Simplify on returns all of them, simplified', async () => {
+		const ctx = fakeExecute({
+			params: { operation: 'search', searchTerm: '', epics: epics.join(','), limit: 50, simple: true },
+		});
+		const out = (await executeMarket(client, ctx, 0)) as {
+			markets: Array<{ epic?: string; instrumentName?: string; marketStatus?: string }>;
+		};
+		expect(out.markets.map((m) => m.epic).sort()).toEqual([...epics].sort());
+		expect(out.markets[0].instrumentName).toBeTruthy();
+		expect(out.markets[0].marketStatus).toBeTruthy();
+	});
+
 	it('Market → Get Sentiment for 51 market IDs answers without error.too-many.epics', async () => {
 		const ctx = fakeExecute({ params: { operation: 'getSentiment', marketIds: epics.join(',') } });
 		const out = (await executeMarket(client, ctx, 0)) as { clientSentiments?: unknown[] };

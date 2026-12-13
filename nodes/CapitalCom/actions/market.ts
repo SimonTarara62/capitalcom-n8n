@@ -70,7 +70,8 @@ export const marketFields: INodeProperties[] = [
 		type: 'string',
 		default: '',
 		displayOptions: { show: { resource: ['market'], operation: ['search'] } },
-		description: 'Comma-separated EPICs to filter the search by',
+		description:
+			'Comma-separated EPICs to look up. Leave Search Term empty: all of these markets are returned, whatever Limit says.',
 	},
 	{
 		displayName: 'EPIC',
@@ -204,7 +205,11 @@ export async function executeMarket(
 			}
 			const markets = Array.isArray(data.markets) ? data.markets.slice(0, limit) : [];
 			if (ctx.getNodeParameter('simple', i, true) as boolean) {
-				return { markets: (markets as IDataObject[]).map(simplifyMarket) };
+				// A lookup by EPIC answers under `marketDetails` (nested like Market → Get)
+				// and leaves `markets` empty. Those are the markets that were asked for by
+				// name, so all of them are returned: Limit bounds a search, not a lookup.
+				const found = markets.length > 0 ? (markets as IDataObject[]) : listOf(data, 'marketDetails');
+				return { markets: found.map(simplifyMarket) };
 			}
 			return { ...data, markets };
 		}

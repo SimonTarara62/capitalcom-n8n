@@ -239,3 +239,45 @@ describe('at most 50 items per request', () => {
 		expect(out.markets).toEqual([{ epic: 'GOLD' }, { epic: 'SILVER' }]);
 	});
 });
+
+describe('Search by EPICs with Simplify on', () => {
+	// A lookup by EPIC answers under `marketDetails`, nested like Market → Get; `markets` is empty.
+	const detail = (epic: string) => ({
+		instrument: { epic, name: `${epic} name`, type: 'CURRENCIES', lotSize: 1 },
+		dealingRules: { minDealSize: { value: 1 } },
+		snapshot: { marketStatus: 'TRADEABLE', bid: 1, offer: 2, percentageChange: 0.1, netChange: 0.2, high: 3, low: 0.5, delayTime: 0 },
+	});
+	const simplified = (epic: string) => ({
+		epic, instrumentName: `${epic} name`, instrumentType: 'CURRENCIES', marketStatus: 'TRADEABLE',
+		bid: 1, offer: 2, percentageChange: 0.1, netChange: 0.2, high: 3, low: 0.5,
+	});
+
+	function lookup(epics: string[], limit = 50) {
+		const client = {
+			request: async (_m: string, _p: string, options?: { qs?: Record<string, string> }) => ({
+				markets: [],
+				marketDetails: (options?.qs?.epics ?? '').split(',').map(detail),
+			}),
+		};
+		const ctx = fakeExecute({
+			params: { operation: 'search', searchTerm: '', epics: epics.join(','), limit, simple: true },
+		});
+		return executeMarket(client as unknown as CapitalClientLike, ctx, 0) as Promise<{ markets: unknown[] }>;
+	}
+
+	it('returns the looked-up markets in the simplified shape', async () => {
+		const out = await lookup(['GOLD', 'SILVER']);
+		expect(out).toEqual({ markets: [simplified('GOLD'), simplified('SILVER')] });
+	});
+
+	it('returns all of them for more than 50 EPICs', async () => {
+		const epics = Array.from({ length: 51 }, (_, k) => `EPIC${k + 1}`);
+		const out = await lookup(epics);
+		expect(out.markets).toEqual(epics.map(simplified));
+	});
+
+	it('does not cut a list of EPICs that was asked for by name down to Limit', async () => {
+		const out = await lookup(['A', 'B', 'C'], 2);
+		expect(out.markets).toHaveLength(3);
+	});
+});
