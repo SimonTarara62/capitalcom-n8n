@@ -87,3 +87,30 @@ export function selectEmit(raw: string, emitAll: boolean): StreamMessage | null 
 	if (emitAll) return msg;
 	return isDataMessage(msg) ? msg : null;
 }
+
+/** Close code the server uses when the session behind a connection has ended. */
+export const SESSION_REVOKED_CLOSE_CODE = 1008;
+const SESSION_REVOKED_REASON = 'session revoked';
+const INVALID_SESSION_TOKEN = 'error.invalid.session.token';
+
+/**
+ * True when a close says the session has ended (code 1008, reason "session revoked").
+ * Reconnecting with the same tokens cannot work then: a new login is needed first.
+ */
+export function isSessionRevokedClose(code: unknown, reason: unknown): boolean {
+	if (code === SESSION_REVOKED_CLOSE_CODE) return true;
+	return typeof reason === 'string' && reason.trim().toLowerCase() === SESSION_REVOKED_REASON;
+}
+
+/** True when a raw message reports that the tokens it was sent with are no longer valid. */
+export function isSessionRevokedMessage(raw: string): boolean {
+	const msg = parseStreamMessage(raw);
+	if (!msg) return false;
+	if (msg.errorCode === INVALID_SESSION_TOKEN) return true;
+	const payload = msg.payload;
+	return (
+		payload !== null &&
+		typeof payload === 'object' &&
+		(payload as Record<string, unknown>).errorCode === INVALID_SESSION_TOKEN
+	);
+}

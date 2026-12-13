@@ -13,14 +13,18 @@ import {
 	assertEpicCount,
 	buildPing,
 	buildSubscribeForStream,
+	isSessionRevokedClose,
+	isSessionRevokedMessage,
 	selectEmit,
 	type StreamKind,
 	type WsTokens,
 } from '../../transport/wsProtocol';
 import { createClient } from '../CapitalCom/transport';
 
-// session expires ~10 min; ping well inside that — constant kept here for module-level visibility
-export const PING_INTERVAL_MS = 8 * 60 * 1000;
+// The server closes a connection after 5 minutes without a message in either direction,
+// and the session behind it ends after 10 minutes without activity. A ping every minute
+// keeps both alive on a quiet or closed market.
+export const PING_INTERVAL_MS = 60 * 1000;
 
 const textDecoder = new TextDecoder();
 
@@ -34,7 +38,7 @@ function parseCsv(raw: string): string[] {
 /**
  * sleepWithAbort attaches an 'abort' listener to the signal it is handed and never
  * removes it when the timer resolves normally, so a long-lived signal collects one
- * dead listener per sleep (a ping every 8 minutes, for the life of a connection).
+ * dead listener per sleep (a ping every minute, for the life of a connection).
  * Giving it a throwaway controller per call keeps those listeners on a signal that
  * is garbage straight after, and the single listener we own is always detached.
  *
@@ -177,6 +181,10 @@ export class CapitalComTrigger implements INodeType {
 		let socket: WebSocket | undefined;
 		let connection: AbortController | undefined;
 		let attempts = 0;
+		// Set when the server says the session has ended (close code 1008, or a message
+		// carrying error.invalid.session.token). The cached session still looks young
+		// then, so the next connect() must log in again instead of reusing it.
+		let sessionRevoked = false;
 
 		/** Drop the current connection: detach its listeners, stop its ping loop, close its socket. */
 		const supersede = (): void => {
@@ -226,8 +234,14 @@ export class CapitalComTrigger implements INodeType {
 			// lifetime signal is re-checked after each one.
 			const client = await createClient(this);
 			if (lifetime.signal.aborted) return;
-			const session = await client.ensureLoggedIn();
+			const renewed = sessionRevoked;
+			const session = await client.ensureLoggedIn({ force: renewed });
 			if (lifetime.signal.aborted) return;
+			sessionRevoked = false;
+			// After a renewed login an open socket proves nothing yet: a session that is
+			// revoked again straight away would otherwise reset the backoff on every round
+			// and spend the broker's login allowance (20 per 5 minutes per API key).
+			let proven = !renewed;
 			const tokens: WsTokens = { cst: session.cst, securityToken: session.xSecurityToken };
 
 			// Per-connection controller, chained to the trigger lifetime. Capital.com
@@ -250,7 +264,7 @@ export class CapitalComTrigger implements INodeType {
 				'open',
 				() => {
 					if (socket !== ws) return; // stale socket from a superseded connect()
-					attempts = 0; // reset backoff after a successful connection
+					if (proven) attempts = 0; // reset backoff after a successful connection
 					ws.send(JSON.stringify(buildSubscribeForStream(stream, epics, resolutions, tokens)));
 					void pingLoop(ws, tokens, conn.signal);
 				},
@@ -266,6 +280,20 @@ export class CapitalComTrigger implements INodeType {
 						this.logger.warn('Capital.com Trigger dropped a frame in an unsupported format');
 						return;
 					}
+					if (isSessionRevokedMessage(raw)) {
+						this.logger.warn('Capital.com Trigger session is no longer valid; logging in again');
+						sessionRevoked = true;
+						try {
+							ws.close(); // 'close' drives the reconnect
+						} catch {
+							/* already gone */
+						}
+						return;
+					}
+					if (!proven) {
+						proven = true;
+						attempts = 0;
+					}
 					const message = selectEmit(raw, emitAll);
 					if (message) this.emit([this.helpers.returnJsonArray([message as IDataObject])]);
 				},
@@ -277,6 +305,8 @@ export class CapitalComTrigger implements INodeType {
 				(event) => {
 					if (socket !== ws) return;
 					this.logger.warn(`Capital.com Trigger socket closed (${describeSocketClose(event)})`);
+					const { code, reason } = (event ?? {}) as { code?: unknown; reason?: unknown };
+					if (isSessionRevokedClose(code, reason)) sessionRevoked = true;
 					socket = undefined;
 					connection = undefined;
 					conn.abort(); // stops this connection's ping loop and detaches its listeners

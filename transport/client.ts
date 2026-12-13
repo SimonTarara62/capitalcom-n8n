@@ -119,9 +119,14 @@ export class CapitalClient {
 		return this.now() - tokens.lastUsedAt >= SESSION_MAX_AGE_MS;
 	}
 
-	async ensureLoggedIn(): Promise<SessionTokens> {
+	/**
+	 * Returns the cached session while it looks alive, otherwise logs in.
+	 * `force` skips the cache: for a caller that was told by the broker that the
+	 * session has ended (a stream closed with code 1008), where the age says nothing.
+	 */
+	async ensureLoggedIn(options: { force?: boolean } = {}): Promise<SessionTokens> {
 		const cached = this.store.get();
-		if (cached && !this.isExpired(cached)) return cached;
+		if (!options.force && cached && !this.isExpired(cached)) return cached;
 		return this.login();
 	}
 

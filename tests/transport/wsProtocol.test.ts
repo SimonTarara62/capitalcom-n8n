@@ -5,6 +5,8 @@ import {
 	buildQuoteSubscribe,
 	buildSubscribeForStream,
 	isDataMessage,
+	isSessionRevokedClose,
+	isSessionRevokedMessage,
 	MAX_EPICS,
 	parseStreamMessage,
 	selectEmit,
@@ -80,4 +82,38 @@ it('selectEmit returns data messages, drops control messages, honours emitAll', 
 		status: 'OK',
 	});
 	expect(selectEmit('garbage', true)).toBeNull();
+});
+
+describe('session revoked detection', () => {
+	it('recognises close code 1008', () => {
+		expect(isSessionRevokedClose(1008, '')).toBe(true);
+	});
+
+	it('recognises the reason "session revoked" whatever the code', () => {
+		expect(isSessionRevokedClose(1000, 'session revoked')).toBe(true);
+		expect(isSessionRevokedClose(undefined, 'Session Revoked')).toBe(true);
+	});
+
+	it('leaves other closes alone', () => {
+		expect(isSessionRevokedClose(1006, '')).toBe(false);
+		expect(isSessionRevokedClose(4500, 'too many connections')).toBe(false);
+		expect(isSessionRevokedClose(undefined, undefined)).toBe(false);
+	});
+
+	it('recognises an error.invalid.session.token message', () => {
+		const raw = JSON.stringify({
+			status: 'ERROR',
+			destination: 'marketData.subscribe',
+			payload: { errorCode: 'error.invalid.session.token' },
+		});
+		expect(isSessionRevokedMessage(raw)).toBe(true);
+	});
+
+	it('ignores data, other errors and unparseable frames', () => {
+		expect(isSessionRevokedMessage(JSON.stringify({ destination: 'quote', payload: { epic: 'GOLD' } }))).toBe(false);
+		expect(
+			isSessionRevokedMessage(JSON.stringify({ status: 'ERROR', payload: { errorCode: 'error.invalid.epic' } })),
+		).toBe(false);
+		expect(isSessionRevokedMessage('not json')).toBe(false);
+	});
 });
