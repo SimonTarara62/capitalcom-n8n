@@ -168,3 +168,74 @@ it('Resolution options stay alphabetized by name and keep their exact value set'
 		['DAY', 'HOUR', 'HOUR_4', 'MINUTE', 'MINUTE_15', 'MINUTE_30', 'MINUTE_5', 'WEEK'].sort(),
 	);
 });
+
+describe('at most 50 items per request', () => {
+	const epicList = (n: number) => Array.from({ length: n }, (_, k) => `EPIC${k + 1}`);
+
+	/** Answers each request with one entry per EPIC it was asked for, like the broker does. */
+	function runChunked(params: Record<string, unknown>) {
+		const requests: string[][] = [];
+		const client = {
+			request: async (_method: string, path: string, options?: { qs?: Record<string, string> }) => {
+				const asked = (options?.qs?.marketIds ?? options?.qs?.epics ?? '').split(',');
+				requests.push(asked);
+				if (path === '/clientsentiment') {
+					return { clientSentiments: asked.map((marketId) => ({ marketId, longPositionPercentage: 60 })) };
+				}
+				return { markets: [], marketDetails: asked.map((epic) => ({ instrument: { epic } })) };
+			},
+		};
+		const ctx = fakeExecute({ params });
+		return { requests, promise: executeMarket(client as unknown as CapitalClientLike, ctx, 0) };
+	}
+
+	it.each([
+		[50, [50]],
+		[51, [50, 1]],
+		[120, [50, 50, 20]],
+	])('Get Sentiment with %i market IDs sends requests of %j and merges the answers', async (n, sizes) => {
+		const ids = epicList(n);
+		const { requests, promise } = runChunked({ operation: 'getSentiment', marketIds: ids.join(', ') });
+
+		const out = (await promise) as { clientSentiments: Array<{ marketId: string }> };
+
+		expect(requests.map((r) => r.length)).toEqual(sizes);
+		expect(requests.flat()).toEqual(ids);
+		expect(out.clientSentiments.map((s) => s.marketId)).toEqual(ids);
+	});
+
+	it.each([
+		[50, [50]],
+		[51, [50, 1]],
+		[120, [50, 50, 20]],
+	])('Search by %i EPICs sends requests of %j and merges the answers', async (n, sizes) => {
+		const epics = epicList(n);
+		const { requests, promise } = runChunked({
+			operation: 'search',
+			searchTerm: '',
+			epics: epics.join(','),
+			limit: 50,
+			simple: false,
+		});
+
+		const out = (await promise) as { markets: unknown[]; marketDetails: Array<{ instrument: { epic: string } }> };
+
+		expect(requests.map((r) => r.length)).toEqual(sizes);
+		expect(requests.flat()).toEqual(epics);
+		expect(out.marketDetails.map((d) => d.instrument.epic)).toEqual(epics);
+		expect(out.markets).toEqual([]);
+	});
+
+	it('Search by more than 50 EPICs lists a market once when several requests return it', async () => {
+		const client = {
+			request: async () => ({ markets: [{ epic: 'GOLD' }, { epic: 'SILVER' }] }),
+		};
+		const ctx = fakeExecute({
+			params: { operation: 'search', searchTerm: 'metal', epics: epicList(51).join(','), limit: 50, simple: false },
+		});
+
+		const out = (await executeMarket(client as unknown as CapitalClientLike, ctx, 0)) as { markets: unknown[] };
+
+		expect(out.markets).toEqual([{ epic: 'GOLD' }, { epic: 'SILVER' }]);
+	});
+});
