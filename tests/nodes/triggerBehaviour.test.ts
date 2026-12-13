@@ -6,10 +6,10 @@ import {
 } from '../../nodes/CapitalComTrigger/CapitalComTrigger.node';
 import { createClient } from '../../nodes/CapitalCom/transport';
 
-const mockEnsureLoggedIn = jest.fn(async (_options?: { force?: boolean }) => ({
-	cst: 'CST1',
-	xSecurityToken: 'TOK1',
-}));
+const mockEnsureLoggedIn = jest.fn<
+	Promise<{ cst: string; xSecurityToken: string }>,
+	[options?: { force?: boolean }]
+>(async () => ({ cst: 'CST1', xSecurityToken: 'TOK1' }));
 
 jest.mock('../../nodes/CapitalCom/transport', () => ({
 	createClient: jest.fn(async () => ({

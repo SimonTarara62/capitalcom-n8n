@@ -139,3 +139,27 @@ it('Open with Dry Run defaulted ON (param omitted) sends nothing', async () => {
 	expect(out.dryRun).toBe(true);
 	expect(client.calls).toHaveLength(0);
 });
+
+it('Open: a failure while waiting for the confirmation does not hide that the request was sent', async () => {
+	const client = {
+		request: async (method: string) => {
+			if (method === 'POST') return { dealReference: 'R1' };
+			throw new Error("HTTP 429: error.too-many.requests. The broker's rate limit was reached. Wait before sending the request again.");
+		},
+	};
+	const ctx = fakeExecute({
+		params: { operation: 'open', epic: 'GOLD', direction: 'BUY', size: 1, stopsLimits: {}, dryRun: false, waitForConfirmation: true },
+	});
+
+	const out = (await executePosition(client as unknown as CapitalClientLike, ctx, 0)) as {
+		dealReference: string;
+		confirmation: { status: string; message: string };
+	};
+
+	expect(out.dealReference).toBe('R1');
+	expect(out.confirmation.status).toBe('UNKNOWN');
+	expect(out.confirmation.message).toContain('R1');
+	expect(out.confirmation.message).toContain('error.too-many.requests');
+	expect(out.confirmation.message).toContain('may already have been processed');
+	expect(out.confirmation.message).toMatch(/check your positions and orders before/i);
+});

@@ -233,7 +233,10 @@ describe('concurrent requests', () => {
 		});
 		return { promise, resolve };
 	}
-	const tick = () => new Promise((resolve) => setImmediate(resolve));
+	/** Lets every pending promise callback run (the fake broker answers without I/O). */
+	const tick = async () => {
+		for (let i = 0; i < 50; i++) await Promise.resolve();
+	};
 
 	it('share one new session when they fail together', async () => {
 		const api = expiringBroker({ defaultAccount: 'ACC1' });

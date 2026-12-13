@@ -76,6 +76,29 @@ export async function waitForConfirmation(
 	}
 }
 
+/**
+ * The confirmation for a request that the broker has already accepted for processing.
+ * A failure here (a rate limit, a dropped connection) says nothing about the request
+ * itself, so it must not replace the result: the reader would repeat the order. The
+ * result keeps its deal reference and the confirmation says what is not known.
+ */
+export async function confirmationAfterSend(
+	client: CapitalClientLike,
+	dealReference: string,
+): Promise<IDataObject> {
+	try {
+		return await waitForConfirmation(client, dealReference);
+	} catch (error) {
+		const reason = error instanceof Error && error.message ? error.message : String(error);
+		return {
+			status: 'UNKNOWN',
+			message:
+				`The request was sent (deal reference ${dealReference}), but its confirmation could not be read: ${reason} ` +
+				'The request may already have been processed: check your positions and orders before sending it again.',
+		};
+	}
+}
+
 export async function executeConfirmation(
 	client: CapitalClientLike,
 	ctx: IExecuteFunctions,
