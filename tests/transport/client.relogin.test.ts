@@ -119,7 +119,7 @@ describe('401 on a request that is not a GET', () => {
 		expect(error).toBeInstanceOf(CapitalAuthError);
 		expect(error.message).toContain('ACC2');
 		expect(error.message).toContain('error.invalid.accountId');
-		expect(error.message).toContain('was not sent again');
+		expect(error.message).toContain('was not sent');
 		expect(api.count('POST', '/positions')).toBe(1);
 	});
 
@@ -132,7 +132,7 @@ describe('401 on a request that is not a GET', () => {
 		expect(error).toBeInstanceOf(CapitalAuthError);
 		expect(error.message).toContain('DEFAULT');
 		expect(error.message).toContain('ACC2');
-		expect(error.message).toContain('was not sent again');
+		expect(error.message).toContain('was not sent');
 		expect(api.count('DELETE', '/positions/DEAL1')).toBe(1);
 		// The cache says where the session really is, never where it was meant to be.
 		expect(store.get()).toMatchObject({ cst: 'NEW', accountId: 'DEFAULT' });

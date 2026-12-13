@@ -171,15 +171,19 @@ message names the limit and the wait is yours to plan.
 - **After a rate-limit answer to a call that opens, closes, amends or cancels**, the request
   may already have been processed. Check your positions and orders before sending it again;
   there is no way to make the broker ignore a repeated order.
+- **The account chosen with Session → Switch Account is remembered.** A new session always
+  starts on the default account, so after every new login — a session that expired between
+  two executions, or one that ended while a request was on its way — the node selects the
+  chosen account again and reads it back from the broker before it sends anything. If that
+  cannot be done or confirmed, the request is **not** sent and the node reports an
+  authentication failure; it never falls back to the default account. Choose an account
+  again with Switch Account to get out of that state (choosing the default account works
+  too, and choosing the account that is already active is not a failure). The choice is kept
+  per workflow, next to the cached session in the workflow's static data, which n8n saves
+  for active workflows only: a manual test run starts on the default account each time.
 - **When a session ends while a request is on its way** (HTTP `401`), the node logs in once
-  and sends the request once more. A new session starts on the default account, so the node
-  first selects the account the request was sent on and reads it back from the broker; if
-  that cannot be done or confirmed, the request is **not** sent again and the node reports
-  the authentication failure. A retried order never lands on another account. After such a
-  failure — and after any new login, for example when a session has expired between two
-  executions — the session is on the default account again: run **Session → Switch
-  Account** before further requests that are meant for another account, also before n8n's
-  own **Retry On Fail** repeats the node.
+  and sends the request once more, on the same account as before. A retried order never
+  lands on another account.
 - **Wait for Confirmation** (the option of Position → Open and Order → Create): if the order
   was sent but its confirmation cannot be read, the result keeps the `dealReference` and carries `confirmation.status` `UNKNOWN` instead of
   failing — check your positions and orders before repeating the order.
