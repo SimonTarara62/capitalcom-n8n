@@ -6,9 +6,14 @@ import {
 } from '../../nodes/CapitalComTrigger/CapitalComTrigger.node';
 import { createClient } from '../../nodes/CapitalCom/transport';
 
+const mockEnsureLoggedIn = jest.fn<
+	Promise<{ cst: string; xSecurityToken: string }>,
+	[options?: { force?: boolean }]
+>(async () => ({ cst: 'CST1', xSecurityToken: 'TOK1' }));
+
 jest.mock('../../nodes/CapitalCom/transport', () => ({
 	createClient: jest.fn(async () => ({
-		ensureLoggedIn: async () => ({ cst: 'CST1', xSecurityToken: 'TOK1' }),
+		ensureLoggedIn: (options?: { force?: boolean }) => mockEnsureLoggedIn(options),
 	})),
 }));
 
@@ -34,6 +39,11 @@ class FakeSocket extends EventTarget {
 	close(): void {
 		this.closeCalls += 1;
 		this.dispatchEvent(new Event('close'));
+	}
+
+	/** The broker closes the connection with a code and a reason. */
+	fireClose(code: number, reason = ''): void {
+		this.dispatchEvent(Object.assign(new Event('close'), { code, reason }));
 	}
 
 	fireOpen(): void {
@@ -80,6 +90,7 @@ async function startTrigger(params: Record<string, unknown> = PRICES_PARAMS) {
 }
 
 beforeEach(() => {
+	mockEnsureLoggedIn.mockClear();
 	FakeSocket.instances = [];
 	startedTriggers.length = 0;
 	// Test-only: the trigger node reads the ambient `WebSocket` global at runtime (the
@@ -255,6 +266,129 @@ it('does not leave a live socket when the trigger is torn down mid-login', async
 	} finally {
 		jest.useRealTimers();
 	}
+});
+
+it('pings every 60 seconds, well inside the 5 minutes of silence the server allows', async () => {
+	expect(PING_INTERVAL_MS).toBe(60_000);
+	jest.useFakeTimers();
+	try {
+		const { socket } = await startTrigger();
+		socket.fireOpen();
+		socket.sent.length = 0;
+
+		await jest.advanceTimersByTimeAsync(3 * 60_000 + 50);
+
+		const pings = socket.sent.map((s) => JSON.parse(s)).filter((m) => m.destination === 'ping');
+		expect(pings).toHaveLength(3);
+	} finally {
+		jest.useRealTimers();
+	}
+});
+
+describe('session revoked', () => {
+	const forcedLogins = () =>
+		mockEnsureLoggedIn.mock.calls.filter(([options]) => options?.force === true).length;
+
+	it('logs in again before reconnecting after close code 1008', async () => {
+		jest.useFakeTimers();
+		try {
+			const { socket } = await startTrigger();
+			socket.fireOpen();
+			expect(forcedLogins()).toBe(0);
+
+			socket.fireClose(1008, 'session revoked');
+			await jest.advanceTimersByTimeAsync(2_500);
+
+			expect(FakeSocket.instances).toHaveLength(2);
+			expect(forcedLogins()).toBe(1);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	it('reuses the cached session after any other close code', async () => {
+		jest.useFakeTimers();
+		try {
+			const { socket } = await startTrigger();
+			socket.fireOpen();
+
+			socket.fireClose(1006);
+			await jest.advanceTimersByTimeAsync(2_500);
+
+			expect(FakeSocket.instances).toHaveLength(2);
+			expect(mockEnsureLoggedIn).toHaveBeenCalledTimes(2);
+			expect(forcedLogins()).toBe(0);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	it('drops the connection and logs in again on an error.invalid.session.token message', async () => {
+		jest.useFakeTimers();
+		try {
+			const { socket, emitted } = await startTrigger();
+			socket.fireOpen();
+
+			socket.fireMessage(
+				JSON.stringify({
+					status: 'ERROR',
+					destination: 'marketData.subscribe',
+					payload: { errorCode: 'error.invalid.session.token' },
+				}),
+			);
+			expect(socket.closeCalls).toBe(1);
+			await jest.advanceTimersByTimeAsync(2_500);
+
+			expect(emitted).toHaveLength(0);
+			expect(FakeSocket.instances).toHaveLength(2);
+			expect(forcedLogins()).toBe(1);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	it('keeps backing off when the new session is revoked again straight after opening', async () => {
+		jest.useFakeTimers();
+		try {
+			const { socket } = await startTrigger();
+			socket.fireOpen();
+			socket.fireClose(1008, 'session revoked');
+			await jest.advanceTimersByTimeAsync(2_500);
+			const second = FakeSocket.instances[1];
+			second.fireOpen();
+
+			second.fireClose(1008, 'session revoked');
+			await jest.advanceTimersByTimeAsync(3_000);
+			// An open socket alone must not reset the backoff: the logins are limited per API key.
+			expect(FakeSocket.instances).toHaveLength(2);
+
+			await jest.advanceTimersByTimeAsync(1_500);
+			expect(FakeSocket.instances).toHaveLength(3);
+			expect(forcedLogins()).toBe(2);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	it('resets the backoff once the renewed session delivers a message', async () => {
+		jest.useFakeTimers();
+		try {
+			const { socket } = await startTrigger();
+			socket.fireOpen();
+			socket.fireClose(1008, 'session revoked');
+			await jest.advanceTimersByTimeAsync(2_500);
+			const second = FakeSocket.instances[1];
+			second.fireOpen();
+			second.fireMessage(JSON.stringify({ status: 'OK', destination: 'marketData.subscribe' }));
+
+			second.fireClose(1006);
+			await jest.advanceTimersByTimeAsync(2_500);
+
+			expect(FakeSocket.instances).toHaveLength(3);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
 });
 
 describe('describeSocketError', () => {

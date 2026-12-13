@@ -31,17 +31,7 @@ it('re-logs-in once and retries a GET that returns 401', async () => {
 	expect(req.calls[2].headers.CST).toBe('C2'); // retried with new token
 });
 
-it('does NOT retry a 401 on a non-GET; throws CapitalAuthError', async () => {
-	const req = new FakeRequester().enqueue({
-		statusCode: 401,
-		headers: {},
-		body: { errorCode: 'error.invalid.session.token' },
-	});
-	const client = freshClient(req);
-
-	await expect(client.request('POST', '/positions', { body: {} })).rejects.toBeInstanceOf(CapitalAuthError);
-	expect(req.calls).toHaveLength(1); // no re-login attempt
-});
+// 401 on a request that is not a GET: see client.relogin.test.ts.
 
 it('re-logs-in once and retries a GET that returns 403', async () => {
 	const req = new FakeRequester().enqueue(

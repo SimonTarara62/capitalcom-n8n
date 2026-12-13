@@ -8,7 +8,7 @@ import type { CapitalClientLike } from './session';
 import { enforceSafety, readSafety, safetyFields } from '../safety';
 import { simplifyOrder } from '../simplify';
 import { buildStopsLimits, buildTradeBody } from '../tradeBody';
-import { waitForConfirmation } from './confirmation';
+import { confirmationAfterSend } from './confirmation';
 
 export const orderOperations: INodeProperties = {
 	displayName: 'Operation',
@@ -195,7 +195,7 @@ export async function executeOrder(
 				(ctx.getNodeParameter('waitForConfirmation', i, false) as boolean) &&
 				typeof result.dealReference === 'string'
 			) {
-				result.confirmation = await waitForConfirmation(client, result.dealReference);
+				result.confirmation = await confirmationAfterSend(client, result.dealReference);
 			}
 			return result;
 		}

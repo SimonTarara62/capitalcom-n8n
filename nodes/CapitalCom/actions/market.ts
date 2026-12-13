@@ -7,6 +7,37 @@ import {
 import type { CapitalClientLike } from './session';
 import { simplifyMarket } from '../simplify';
 
+/** The broker answers 400 (error.too-many.epics) above this many EPICs in one request. */
+export const MAX_ITEMS_PER_REQUEST = 50;
+
+function parseList(raw: string): string[] {
+	return raw
+		.split(',')
+		.map((s) => s.trim())
+		.filter(Boolean);
+}
+
+function chunks<T>(items: T[], size: number): T[][] {
+	const out: T[][] = [];
+	for (let start = 0; start < items.length; start += size) out.push(items.slice(start, start + size));
+	return out;
+}
+
+function listOf(data: IDataObject, key: string): IDataObject[] {
+	return Array.isArray(data[key]) ? (data[key] as IDataObject[]) : [];
+}
+
+/** Markets from several requests in one list; a market that several of them return is kept once. */
+function uniqueByEpic(markets: IDataObject[]): IDataObject[] {
+	const seen = new Set<string>();
+	return markets.filter((market) => {
+		if (typeof market.epic !== 'string') return true;
+		if (seen.has(market.epic)) return false;
+		seen.add(market.epic);
+		return true;
+	});
+}
+
 export const marketOperations: INodeProperties = {
 	displayName: 'Operation',
 	name: 'operation',
@@ -39,7 +70,8 @@ export const marketFields: INodeProperties[] = [
 		type: 'string',
 		default: '',
 		displayOptions: { show: { resource: ['market'], operation: ['search'] } },
-		description: 'Comma-separated EPICs to filter the search by',
+		description:
+			'Comma-separated EPICs to look up. Leave Search Term empty: all of these markets are returned, whatever Limit says.',
 	},
 	{
 		displayName: 'EPIC',
@@ -150,11 +182,34 @@ export async function executeMarket(
 			const epics = ctx.getNodeParameter('epics', i, '') as string;
 			const limit = ctx.getNodeParameter('limit', i, 50) as number;
 			if (searchTerm) qs.searchTerm = searchTerm;
-			if (epics) qs.epics = epics;
-			const data = (await client.request('GET', '/markets', { qs })) as IDataObject;
+			const epicList = parseList(epics);
+			let data: IDataObject;
+			if (epicList.length <= MAX_ITEMS_PER_REQUEST) {
+				if (epics) qs.epics = epics;
+				data = (await client.request('GET', '/markets', { qs })) as IDataObject;
+			} else {
+				// One request per 50 EPICs, merged. A lookup by EPIC answers under
+				// `marketDetails`, a search under `markets`; both are merged.
+				const parts: IDataObject[] = [];
+				for (const part of chunks(epicList, MAX_ITEMS_PER_REQUEST)) {
+					parts.push(
+						(await client.request('GET', '/markets', {
+							qs: { ...qs, epics: part.join(',') },
+						})) as IDataObject,
+					);
+				}
+				data = { ...parts[0], markets: uniqueByEpic(parts.flatMap((p) => listOf(p, 'markets'))) };
+				if (parts.some((p) => Array.isArray(p.marketDetails))) {
+					data.marketDetails = parts.flatMap((p) => listOf(p, 'marketDetails'));
+				}
+			}
 			const markets = Array.isArray(data.markets) ? data.markets.slice(0, limit) : [];
 			if (ctx.getNodeParameter('simple', i, true) as boolean) {
-				return { markets: (markets as IDataObject[]).map(simplifyMarket) };
+				// A lookup by EPIC answers under `marketDetails` (nested like Market → Get)
+				// and leaves `markets` empty. Those are the markets that were asked for by
+				// name, so all of them are returned: Limit bounds a search, not a lookup.
+				const found = markets.length > 0 ? (markets as IDataObject[]) : listOf(data, 'marketDetails');
+				return { markets: found.map(simplifyMarket) };
 			}
 			return { ...data, markets };
 		}
@@ -183,10 +238,7 @@ export async function executeMarket(
 		}
 		case 'getSentiment': {
 			const raw = ctx.getNodeParameter('marketIds', i) as string;
-			const ids = raw
-				.split(',')
-				.map((s) => s.trim())
-				.filter(Boolean);
+			const ids = parseList(raw);
 			if (ids.length === 0) {
 				throw new NodeOperationError(ctx.getNode(), 'No market IDs were given', {
 					description: 'Add at least one EPIC to the Market IDs field, e.g. GOLD.',
@@ -195,7 +247,17 @@ export async function executeMarket(
 			if (ids.length === 1) {
 				return client.request('GET', `/clientsentiment/${encodeURIComponent(ids[0])}`);
 			}
-			return client.request('GET', '/clientsentiment', { qs: { marketIds: ids.join(',') } });
+			// One request per 50 market IDs, merged into one answer of the same shape.
+			const parts: IDataObject[] = [];
+			for (const part of chunks(ids, MAX_ITEMS_PER_REQUEST)) {
+				parts.push(
+					(await client.request('GET', '/clientsentiment', {
+						qs: { marketIds: part.join(',') },
+					})) as IDataObject,
+				);
+			}
+			if (parts.length === 1) return parts[0];
+			return { ...parts[0], clientSentiments: parts.flatMap((p) => listOf(p, 'clientSentiments')) };
 		}
 		case 'navigationRoot':
 			return client.request('GET', '/marketnavigation');

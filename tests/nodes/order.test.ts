@@ -106,3 +106,28 @@ it('Cancel → DELETE /workingorders/{dealId}', async () => {
 	await promise;
 	expect(client.calls[0].args.slice(0, 2)).toEqual(['DELETE', '/workingorders/D2']);
 });
+
+it('Create: a failure while waiting for the confirmation does not hide that the request was sent', async () => {
+	const client = {
+		request: async (method: string) => {
+			if (method === 'POST') return { dealReference: 'R7' };
+			throw new Error('socket hang up');
+		},
+	};
+	const ctx = fakeExecute({
+		params: {
+			operation: 'create', epic: 'GOLD', direction: 'BUY', size: 1, type: 'LIMIT', level: 1900,
+			stopsLimits: {}, dryRun: false, waitForConfirmation: true,
+		},
+	});
+
+	const out = (await executeOrder(client as unknown as CapitalClientLike, ctx, 0)) as {
+		dealReference: string;
+		confirmation: { status: string; message: string };
+	};
+
+	expect(out.dealReference).toBe('R7');
+	expect(out.confirmation.status).toBe('UNKNOWN');
+	expect(out.confirmation.message).toContain('socket hang up');
+	expect(out.confirmation.message).toContain('may already have been processed');
+});

@@ -3,6 +3,62 @@
 All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.2] - 2026-12-13
+
+Follows the Capital.com Open API documentation changes of November and December 2026. No
+endpoint or field changed; the limits and disconnect rules are now stated precisely, and
+the node follows them.
+
+### Fixed
+
+- **Trigger: ping every 60 seconds** instead of every 8 minutes. The server closes a
+  connection after 5 minutes without messages, so on a quiet or closed market the trigger
+  reconnected every 5 minutes.
+- **Trigger: new login after a revoked session.** When the server closes the stream with
+  code `1008` (`session revoked`) or answers with `error.invalid.session.token`, the trigger
+  logs in again before reconnecting instead of reusing the cached session until it expired.
+  If the new session is revoked again straight away, the pause between attempts keeps
+  growing, so the login allowance is not used up.
+- **HTTP 401 on a request that is not a GET** now gets one new login and one retry, like a
+  GET — but only on the account the request was sent on. A new session starts on the default
+  account, so the node selects the previous account again and reads it back; if that cannot
+  be done or confirmed, the request is not sent again. A retried order never lands on
+  another account. GET requests get the same account check. HTTP 403 is not retried for
+  requests that change something.
+- **Requests wait while a login is in flight**, and requests that fail together share one
+  new session instead of each logging in.
+- **Rate limit (HTTP 429, `error.too-many.requests`)**: the message now names the broker's
+  rate limit. Such a request is never sent again automatically. For calls that open, close,
+  amend or cancel, the message says the request may already have been processed and to
+  check positions and orders first.
+- **Login failures** keep the HTTP status and the broker's code in the message
+  (`Login failed: 401 (error.invalid.details)`); `error.invalid.api.key` adds that the key
+  does not exist or is paused and that a rejected key is not checked again for up to a
+  minute. A rate-limited login is reported as a rate limit, not as wrong credentials.
+- **Market → Get Sentiment and Market → Search by EPICs** split lists of more than 50 items
+  into requests of 50 and merge the answers, instead of the broker's
+  `error.too-many.epics`.
+- **Market → Search by EPICs with Simplify on** returned an empty list: the broker answers a
+  lookup by EPIC under `marketDetails`, which Simplify did not read. The looked-up markets
+  are now returned in the simplified shape, all of them (Limit bounds a search by term).
+- **Wait for Confirmation** on Position → Open and Order → Create: when the order was sent
+  but its confirmation cannot be read, the result keeps the `dealReference` and carries
+  `confirmation.status` `UNKNOWN` with an explanation, instead of an error that hid the
+  order.
+
+### Changed
+
+- Authentication error messages now read `Authentication failed: 401 (<broker code>)`.
+
+### Documentation
+
+- README: new **Limits and disconnects** section — the login limit of 20 per 5 minutes per
+  API key (shared by everything that uses the key), amends of pending orders counting
+  against the hourly order limit on live and demo, and the stream's disconnect rules.
+- Known limitation, documented: switching the account in the same workflow removes the
+  trigger's subscriptions without any message from the server, which the trigger cannot
+  detect.
+
 ## [0.3.1] - 2026-09-20
 
 ### Changed

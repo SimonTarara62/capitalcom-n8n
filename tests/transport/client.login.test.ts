@@ -31,3 +31,25 @@ it('throws when the login response is missing tokens', async () => {
 	const client = new CapitalClient({ credentials: creds, requester: req.fn, store: new MemoryStore() });
 	await expect(client.login()).rejects.toThrow(/missing required tokens/i);
 });
+
+describe('ensureLoggedIn', () => {
+	function withCachedSession(req: FakeRequester) {
+		const store = new MemoryStore();
+		store.set({ cst: 'OLD', xSecurityToken: 'OLDT', lastUsedAt: 1000, accountId: 'ACC1' });
+		return new CapitalClient({ credentials: creds, requester: req.fn, store, now: () => 1000 });
+	}
+
+	it('reuses a cached session that is still young', async () => {
+		const req = new FakeRequester();
+		const tokens = await withCachedSession(req).ensureLoggedIn();
+		expect(tokens.cst).toBe('OLD');
+		expect(req.calls).toHaveLength(0);
+	});
+
+	it('logs in again when forced, even though the cached session looks young', async () => {
+		const req = new FakeRequester().enqueue(loginResponse('NEW', 'NEWT'));
+		const tokens = await withCachedSession(req).ensureLoggedIn({ force: true });
+		expect(tokens.cst).toBe('NEW');
+		expect(req.calls).toHaveLength(1);
+	});
+});
