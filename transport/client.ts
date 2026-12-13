@@ -1,5 +1,13 @@
 import { apiBaseUrl } from './urls';
-import { CapitalApiError, CapitalAuthError, extractErrorMessage } from './errors';
+import {
+	authFailureMessage,
+	CapitalApiError,
+	CapitalAuthError,
+	CapitalRateLimitError,
+	extractErrorMessage,
+	isRateLimited,
+	rateLimitMessage,
+} from './errors';
 import { RateLimiter, type RateLimitKind } from './rateLimit';
 import type {
 	CapitalCredentials,
@@ -90,8 +98,11 @@ export class CapitalClient {
 			},
 		});
 
+		if (isRateLimited(res.statusCode, res.body)) {
+			throw new CapitalRateLimitError(rateLimitMessage(res.statusCode, res.body, 'login'), res.statusCode, res.body);
+		}
 		if (res.statusCode >= 400) {
-			throw new CapitalAuthError(`Login failed: ${extractErrorMessage(res.statusCode, res.body)}`, res.statusCode, res.body);
+			throw new CapitalAuthError(authFailureMessage('Login failed', res.statusCode, res.body), res.statusCode, res.body);
 		}
 
 		const cst = header(res.headers, 'CST');
@@ -143,7 +154,8 @@ export class CapitalClient {
 		let tokens = await this.ensureLoggedIn();
 		let authRetried = false;
 
-		const ok = await this.rateLimiter.acquire(rateLimitKind(method, path));
+		const kind = rateLimitKind(method, path);
+		const ok = await this.rateLimiter.acquire(kind);
 		if (!ok) throw new CapitalApiError('Rate limit timeout', 429);
 
 		for (;;) {
@@ -166,6 +178,12 @@ export class CapitalClient {
 					res.statusCode,
 					res.body,
 				);
+			}
+
+			if (isRateLimited(res.statusCode, res.body)) {
+				// Never sent again from here: the broker's limit is the caller's to wait out.
+				const call = kind === 'trading' ? 'change' : 'read';
+				throw new CapitalRateLimitError(rateLimitMessage(res.statusCode, res.body, call), res.statusCode, res.body);
 			}
 
 			if (res.statusCode >= 400) {
