@@ -82,6 +82,11 @@ export class CapitalClient {
 	 * account, and a request sent before the switch has finished would land there.
 	 */
 	private renewal: Promise<SessionTokens> | null = null;
+	/**
+	 * True while the renewal in flight is a switchAccount. Others wait for it as well,
+	 * but its failure is its own: a refused switch says nothing about their requests.
+	 */
+	private switching = false;
 
 	constructor(opts: CapitalClientOptions) {
 		this.creds = opts.credentials;
@@ -105,10 +110,15 @@ export class CapitalClient {
 	}
 
 	/**
-	 * Logs in. The account selected with switchAccount is selected again on the new
-	 * session. Callers that arrive while a login is in flight share its session.
+	 * Logs in, whatever the cache holds. The account selected with switchAccount is
+	 * selected again on the new session.
 	 */
 	async login(): Promise<SessionTokens> {
+		return this.session({ force: true });
+	}
+
+	/** A login that puts the new session on the selected account, if there is one. */
+	private loginOnSelection(): Promise<SessionTokens> {
 		const selected = this.store.get()?.selectedAccountId;
 		return this.renew(() => (selected ? this.loginOnAccount(selected) : this.performLogin()));
 	}
@@ -243,9 +253,14 @@ export class CapitalClient {
 		const active = typeof reported === 'string' ? reported : undefined;
 		// Where the session really is, whatever was asked for. The selection stays. If
 		// another client put a newer session in the store meanwhile, that one is left alone.
-		const current: SessionTokens = { ...tokens, accountId: active, lastUsedAt: this.now() };
 		const stored = this.store.get();
-		if (!stored || stored.cst === tokens.cst) this.store.set(current);
+		const sameSession = !stored || stored.cst === tokens.cst;
+		const current: SessionTokens = {
+			...(stored && sameSession ? stored : tokens),
+			accountId: active,
+			lastUsedAt: this.now(),
+		};
+		if (sameSession) this.store.set(current);
 		if (active !== accountId) {
 			throw new CapitalAccountError(
 				`Authentication failed: the broker reports account ${active ?? '(unknown)'} as active ` +
@@ -264,7 +279,13 @@ export class CapitalClient {
 	 * whose answer arrives after the login has finished takes the session already there.
 	 */
 	private async renewAfterRejection(stale: SessionTokens, anyAccount: boolean): Promise<SessionTokens> {
-		if (this.renewal) return this.renewal;
+		for (;;) {
+			const inFlight = this.renewal;
+			if (!inFlight) break;
+			// A login or restore in flight is shared; request() checks its account.
+			if (!this.switching) return inFlight;
+			await inFlight.catch(() => undefined);
+		}
 		const current = this.store.get();
 		if (current && current.cst !== stale.cst && !this.isExpired(current)) return current;
 		const accountId = anyAccount ? undefined : (stale.selectedAccountId ?? stale.accountId);
@@ -285,16 +306,23 @@ export class CapitalClient {
 	 *   attempts after a failure do not each cost a login.
 	 * - `force`: skip the cache whatever it holds.
 	 * - `accountOptional`: for a caller that does not depend on the account (the price
-	 *   stream). If the selected account cannot be restored, the session is returned as
+	 *   stream). If the broker refuses the selected account, the session is returned as
 	 *   it is instead of failing; requests still refuse to use it.
 	 */
 	async ensureLoggedIn(options: EnsureLoggedInOptions = {}): Promise<SessionTokens> {
 		const session = this.session({ force: options.force, replacing: options.replacing });
 		if (!options.accountOptional) return session;
 		return session.catch((error: unknown) => {
+			// Only a refusal counts: the broker said no to the account (a 4xx other than
+			// 401). After an answer that leaves the outcome open, the next attempt may
+			// succeed and costs no login, so failing here is the better choice.
+			const refused =
+				error instanceof CapitalAccountError &&
+				error.statusCode >= 400 &&
+				error.statusCode < 500 &&
+				error.statusCode !== 401;
 			const cached = this.store.get();
-			const usable = error instanceof CapitalAccountError && cached && !this.isExpired(cached);
-			return usable ? cached : Promise.reject(error);
+			return refused && cached && !this.isExpired(cached) ? cached : Promise.reject(error);
 		});
 	}
 
@@ -315,9 +343,11 @@ export class CapitalClient {
 			// switch), so its tokens are not taken on trust.
 			const inFlight = this.renewal;
 			if (inFlight) {
-				if (options.anyAccount) await inFlight.catch(() => undefined);
+				const before = this.store.get()?.cst;
+				if (options.anyAccount || this.switching) await inFlight.catch(() => undefined);
 				else await inFlight; // a login that fails is this caller's failure too
-				force = false; // what just finished is as new as a forced login would be
+				// A new session that arrived meanwhile is as new as a forced login would be.
+				if (this.store.get()?.cst !== before) force = false;
 				continue;
 			}
 			const cached = this.store.get();
@@ -329,7 +359,7 @@ export class CapitalClient {
 			}
 			// No await since the check above, so the renewal started here is this caller's own.
 			if (options.anyAccount) return this.renew(() => this.performLogin());
-			return this.login();
+			return this.loginOnSelection();
 		}
 	}
 
@@ -348,6 +378,9 @@ export class CapitalClient {
 	 * /session that change something are never retried.
 	 */
 	async request(method: HttpMethod, path: string, options: RequestOptions = {}): Promise<unknown> {
+		if (options.anyAccount && method !== 'GET') {
+			throw new CapitalApiError('anyAccount is for GET requests only: nothing was sent', 400);
+		}
 		const retryOnAuth = options.retryOnAuth ?? true;
 		let tokens = await this.session({ anyAccount: options.anyAccount });
 		let authRetried = false;
@@ -435,7 +468,7 @@ export class CapitalClient {
 		while (this.renewal) await this.renewal.catch(() => undefined);
 
 		let body: unknown;
-		await this.renew(async () => {
+		const switched = this.renew(async () => {
 			const ok = await this.rateLimiter.acquire('global');
 			if (!ok) throw new CapitalApiError('Rate limit timeout', 429);
 
@@ -476,6 +509,10 @@ export class CapitalClient {
 			};
 			this.store.set(current);
 			return current;
+		});
+		this.switching = true;
+		await switched.finally(() => {
+			this.switching = false;
 		});
 		return body;
 	}

@@ -193,7 +193,7 @@ message names the limit and the wait is yours to plan.
   in either direction (the 60-second ping prevents that), with code `4500` when it cannot
   deliver fast enough, and with `1008` when the session has ended. The trigger reconnects and
   subscribes again in each case, with a growing pause between attempts. Its login also goes
-  back to the account chosen with Switch Account; if that account cannot be restored, the
+  back to the account chosen with Switch Account; if the broker refuses that account, the
   stream still connects, on the session as it is.
 - **Switching the account removes stream subscriptions.** After **Session → Switch Account**
   the server drops the subscriptions of that session's stream while the connection stays

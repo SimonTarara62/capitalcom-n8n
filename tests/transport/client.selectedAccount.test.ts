@@ -31,6 +31,8 @@ function fakeBroker(opts: { unavailable?: string[] } = {}) {
 	let logins = 0;
 	/** When set, the next PUT /session is applied by the broker but answered with this. */
 	let lostAnswer: HttpResponse | undefined;
+	let failedAnswer: HttpResponse | undefined;
+	let dropAnswer = false;
 
 	const fn = async (spec: HttpRequestSpec): Promise<HttpResponse> => {
 		const path = spec.url.replace(/^.*\/api\/v1/, '');
@@ -47,9 +49,18 @@ function fakeBroker(opts: { unavailable?: string[] } = {}) {
 		if (!active) return fail(401, 'error.invalid.session.token');
 		if (spec.method === 'PUT' && path === '/session') {
 			const wanted = (spec.body as { accountId: string }).accountId;
+			if (failedAnswer) {
+				const answer = failedAnswer;
+				failedAnswer = undefined;
+				return answer;
+			}
 			if (unavailable.has(wanted)) return fail(400, 'error.invalid.accountId');
 			if (wanted === active) return fail(400, 'error.not-different.accountId');
 			sessions.set(cst, wanted);
+			if (dropAnswer) {
+				dropAnswer = false;
+				throw new Error('socket hang up');
+			}
 			if (lostAnswer) {
 				const answer = lostAnswer;
 				lostAnswer = undefined;
@@ -68,6 +79,14 @@ function fakeBroker(opts: { unavailable?: string[] } = {}) {
 		endSession: (cst: string) => sessions.delete(cst),
 		loseNextSwitchAnswer: (answer: HttpResponse) => {
 			lostAnswer = answer;
+		},
+		/** The next PUT /session is not applied and answered with this. */
+		failNextSwitch: (answer: HttpResponse) => {
+			failedAnswer = answer;
+		},
+		/** The next PUT /session is applied, but the connection drops before the answer. */
+		dropNextSwitchAnswer: () => {
+			dropAnswer = true;
 		},
 		logins: () => logins,
 		/** Requests other than the session bookkeeping, as "METHOD path session@account". */
@@ -284,7 +303,7 @@ describe('switchAccount and other requests at the same time', () => {
 		expect(api.sent()).toEqual(['POST /positions S2@ACC3']);
 	});
 
-	it('a request that arrives during a switch that fails is never sent on the default account', async () => {
+	it('a request that arrives during a switch that fails goes out on the account that is still selected', async () => {
 		const { client, api, expire } = setup({ unavailable: ['ACC3'] });
 		await client.switchAccount('ACC2');
 		expire();
@@ -296,7 +315,9 @@ describe('switchAccount and other requests at the same time', () => {
 		]);
 
 		expect(results[0].status).toBe('rejected');
-		expect(api.sent().filter((call) => !call.endsWith('@ACC2'))).toEqual([]);
+		// The refused switch is the switch's failure, not the order's.
+		expect(results[1]).toEqual({ status: 'fulfilled', value: { sentOn: 'ACC2' } });
+		expect(api.sent()).toEqual(['POST /positions S2@ACC2']);
 	});
 
 	it('a read that does not depend on the account never lends its login to an order', async () => {
@@ -342,6 +363,28 @@ describe('switchAccount when things go wrong', () => {
 		// Back on the account that is still the selected one, confirmed before sending.
 		expect(body).toEqual({ sentOn: 'ACC2' });
 		expect(api.calls).toEqual(['PUT /session S1@ACC3', 'GET /session S1@ACC2', 'POST /positions S1@ACC2']);
+	});
+
+	it('does not trust the cached account when no answer arrives at all', async () => {
+		const { client, api, store } = setup();
+		await client.switchAccount('ACC2');
+		api.dropNextSwitchAnswer(); // the broker did switch to ACC3
+
+		const error = await failure(client.switchAccount('ACC3'));
+
+		expect(error.message).toBe('socket hang up');
+		expect(store.get()!.accountId).toBeUndefined();
+		expect(await client.request('POST', '/positions', { body: {} })).toEqual({ sentOn: 'ACC2' });
+	});
+
+	it('reports a rate-limited switch as a rate limit', async () => {
+		const { client, api } = setup();
+		await client.request('GET', '/accounts');
+		api.failNextSwitch(fail(429, 'error.too-many.requests'));
+
+		const error = await failure(client.switchAccount('ACC2'));
+
+		expect(error.message).toContain("broker's rate limit");
 	});
 
 	it('keeps the selection when the broker refuses the other account', async () => {
@@ -422,19 +465,56 @@ describe('ensureLoggedIn({ replacing })', () => {
 	});
 
 	it('with accountOptional, still fails when the login itself fails', async () => {
-		const { client } = setup();
-		await client.request('GET', '/accounts');
+		const { client, api, store } = setup();
+		await client.switchAccount('ACC2');
+		const young = store.get()!;
 		const limited = new CapitalClient({
 			credentials: creds,
 			requester: async () => fail(429, 'error.too-many.requests'),
-			store: new MemoryStore(),
+			store,
+			now: () => young.lastUsedAt,
 		});
 
-		await expect(limited.ensureLoggedIn({ accountOptional: true })).rejects.toThrow(/rate limit/);
+		// The cached session is young, but it is the revoked one: it must not be handed back.
+		await expect(limited.ensureLoggedIn({ replacing: 'S1', accountOptional: true })).rejects.toThrow(
+			/rate limit/,
+		);
+		expect(api.logins()).toBe(1);
+	});
+
+	it('with accountOptional, does not settle for the default account when the outcome is merely open', async () => {
+		const { client, api } = setup();
+		await client.switchAccount('ACC2');
+		api.failNextSwitch(fail(503, 'error.unavailable')); // not a refusal: it may work next time
+
+		await failure(client.ensureLoggedIn({ replacing: 'S1', accountOptional: true }));
+		const tokens = await client.ensureLoggedIn({ replacing: 'S1', accountOptional: true });
+
+		expect(tokens).toMatchObject({ cst: 'S2', accountId: 'ACC2' });
+		expect(api.logins()).toBe(2); // the second attempt needed no login
 	});
 });
 
 describe('a read that does not depend on the account', () => {
+	it('is the only kind of request that may skip the selected account', async () => {
+		const { client, api } = setup();
+
+		await failure(client.request('POST', '/positions', { body: {}, anyAccount: true }));
+
+		expect(api.calls).toEqual([]);
+	});
+
+	it('logs in without the account when its session has ended', async () => {
+		const { client, api } = setup();
+		await client.switchAccount('ACC2');
+		api.unavailable.add('ACC2');
+		api.endSession('S1');
+
+		const body = await client.request('GET', '/accounts', { anyAccount: true });
+
+		expect(body).toEqual({ sentOn: 'DEFAULT' });
+	});
+
 	it('is answered although the selected account cannot be restored', async () => {
 		const { client, api, expire } = setup();
 		await client.switchAccount('ACC2');
@@ -444,5 +524,20 @@ describe('a read that does not depend on the account', () => {
 		const body = await client.request('GET', '/accounts', { anyAccount: true });
 
 		expect(body).toEqual({ sentOn: 'DEFAULT' });
+	});
+});
+
+describe('login()', () => {
+	it('returns a session on the selected account even when called during a login without the account', async () => {
+		const { client, expire } = setup();
+		await client.switchAccount('ACC2');
+		expire();
+
+		const [, tokens] = await Promise.all([
+			client.request('GET', '/accounts', { anyAccount: true }),
+			client.login(),
+		]);
+
+		expect(tokens).toMatchObject({ accountId: 'ACC2', selectedAccountId: 'ACC2' });
 	});
 });

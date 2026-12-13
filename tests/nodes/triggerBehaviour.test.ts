@@ -393,7 +393,7 @@ describe('session revoked', () => {
 		}
 	});
 
-	it('asks for a session whatever the account, so an account that cannot be restored does not stop the stream', async () => {
+	it('asks the client for a session that does not have to be on the selected account', async () => {
 		await startTrigger();
 		expect(mockEnsureLoggedIn).toHaveBeenCalledWith(expect.objectContaining({ accountOptional: true }));
 	});
