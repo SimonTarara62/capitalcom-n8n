@@ -114,7 +114,11 @@ Streams live market data over WebSocket, emitting one execution per message:
 - **Prices** — live quotes/ticks for the given EPICs
 - **Candles** — OHLC updates for the given EPICs + resolutions
 
-The connection authenticates, keeps itself alive, and reconnects automatically on drops.
+The connection authenticates, keeps itself alive with a ping every 60 seconds, and
+reconnects automatically on drops. When the server ends the session behind the connection
+(close code `1008`, reason `session revoked`), the trigger logs in again before it
+reconnects. See [Limits and disconnects](#limits-and-disconnects) for the one case it
+cannot recover from on its own.
 
 ## Quickstart
 
@@ -141,6 +145,51 @@ Position **Open** and Order **Create** expose safety controls as node parameters
 
 **Preview** operations never send. Start on the `demo` environment.
 
+## Limits and disconnects
+
+The limits below are the broker's, as stated in the
+[Capital.com Open API docs](https://open-api.capital.com/). The node does not retry a
+request the broker refused for a rate limit (HTTP `429`, `error.too-many.requests`); the
+message names the limit and the wait is yours to plan.
+
+| Limit                                              | Value                                                                                   |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Requests                                           | 10 per second per user, for each endpoint                                               |
+| Logins (`POST /session`)                           | 1 per second and 20 per 5 minutes **per API key**, and 500 per 5 minutes per client IP  |
+| Opening positions, creating working orders         | 1000 per hour per user for each, on live and on demo (counted separately)               |
+| Amending a pending working order                   | counts against the 1000 per hour of creating working orders, on live and on demo        |
+| Demo top-up                                        | 10 per second and 100 per account per day                                               |
+| EPICs per request (market lookup, sentiment)       | 50 — the node splits longer lists into requests of 50 and merges the answers            |
+| EPICs per stream subscription                      | 40                                                                                      |
+
+- **The login limit is shared by everything that uses the API key** — every workflow, every
+  n8n instance and any other program with the same key. The node caches its session per
+  workflow and logs in only when the session has ended, but many workflows on one key that
+  start at the same moment can still use the allowance up. A key the broker rejected
+  (`error.invalid.api.key`: it does not exist or is paused) is not checked again for up to a
+  minute.
+- **After a rate-limit answer to a call that opens, closes, amends or cancels**, the request
+  may already have been processed. Check your positions and orders before sending it again;
+  there is no way to make the broker ignore a repeated order.
+- **When a session ends while a request is on its way** (HTTP `401`), the node logs in once
+  and sends the request once more. A new session starts on the default account, so the node
+  first selects the account the request was sent on and reads it back from the broker; if
+  that cannot be done or confirmed, the request is **not** sent again and the node reports
+  the authentication failure. A retried order never lands on another account.
+- **Wait for Confirmation**: if the order was sent but its confirmation cannot be read, the
+  result keeps the `dealReference` and carries `confirmation.status` `UNKNOWN` instead of
+  failing — check your positions and orders before repeating the order.
+- **Stream disconnects**: the server closes a connection after 5 minutes without a message
+  in either direction (the 60-second ping prevents that), with code `4500` when it cannot
+  deliver fast enough, and with `1008` when the session has ended. The trigger reconnects and
+  subscribes again in each case, with a growing pause between attempts.
+- **Switching the account removes stream subscriptions.** After **Session → Switch Account**
+  the server drops the subscriptions of that session's stream while the connection stays
+  open, and sends nothing that says so — the trigger cannot tell this apart from a quiet
+  market and goes silent. Each workflow has its own session, so this affects a trigger only
+  when Switch Account runs in the same workflow. Keep Switch Account in a separate workflow,
+  or deactivate and activate the workflow again after switching.
+
 ## Compatibility
 
 Tested against the Capital.com Open API on the `demo` environment.
@@ -150,9 +199,8 @@ just the handshake — `cst` and `securityToken` travel inside the subscribe and
 payloads themselves (see `transport/wsProtocol.ts`). That means no connection headers
 are needed, so the Trigger streams over Node's native global `WebSocket` instead of a
 third-party client, and `package.json` carries no `dependencies` at all. Validated with
-a 16-minute soak against the Capital.com demo API: 2,432 BTCUSD quotes streamed, the
-connection survived its 8-minute keep-alive ping, and it reconnected cleanly after a
-forced disconnect. Requires Node.js ≥ 24 (see [Installation](#installation)).
+a 16-minute soak against the Capital.com demo API (version 0.3.0): 2,432 BTCUSD quotes
+streamed, and the connection reconnected cleanly after a forced disconnect. Requires Node.js ≥ 24 (see [Installation](#installation)).
 
 ## Resources
 
