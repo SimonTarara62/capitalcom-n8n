@@ -27,7 +27,8 @@ export const sessionFields: INodeProperties[] = [
 		required: true,
 		default: { mode: 'list', value: '' },
 		displayOptions: { show: { resource: ['session'], operation: ['switchAccount'] } },
-		description: 'The account ID to switch to',
+		description:
+			'The account to switch to. It stays selected for this workflow, also after a new login.',
 		modes: [
 			{
 				displayName: 'From List',

@@ -48,6 +48,22 @@ the node follows them.
 
 ### Changed
 
+- **The account chosen with Session → Switch Account is remembered across logins.** A new
+  session starts on the default account; until now every later request silently went there
+  once the session had expired. The node now selects the chosen account again after each new
+  login and reads it back before sending anything. If that fails, requests are refused with
+  an authentication failure instead of running on the default account. The choice is kept
+  per workflow. Workflows that never use Switch Account behave as before. The trigger's
+  login restores the chosen account too, but still connects when the broker refuses it.
+- **Switch Account runs one at a time with logins**: requests that arrive while it is in
+  flight wait for it and then go out on the account that is selected afterwards. If the
+  cached session has ended at the broker, Switch Account logs in once and switches on the
+  new session. After an answer that leaves the outcome open (no answer, HTTP 5xx or 429),
+  the account chosen before is selected again and read back from the broker before the next
+  request.
+- **Switch Account to the account that is already active** returns
+  `{ accountId, alreadyActive: true }` instead of the broker's
+  `error.not-different.accountId`.
 - Authentication error messages now read `Authentication failed: 401 (<broker code>)`.
 
 ### Documentation

@@ -12,7 +12,13 @@ export interface SessionTokens {
 	xSecurityToken: string;
 	/** Epoch milliseconds of last use; drives expiry. */
 	lastUsedAt: number;
+	/** The account the session is on, as far as the broker has said. */
 	accountId?: string;
+	/**
+	 * The account chosen with switchAccount. It outlives the session: a new login starts
+	 * on the default account, and the client selects this one again before any request.
+	 */
+	selectedAccountId?: string;
 }
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';

@@ -119,7 +119,7 @@ describe('401 on a request that is not a GET', () => {
 		expect(error).toBeInstanceOf(CapitalAuthError);
 		expect(error.message).toContain('ACC2');
 		expect(error.message).toContain('error.invalid.accountId');
-		expect(error.message).toContain('was not sent again');
+		expect(error.message).toContain('Nothing was sent on another account');
 		expect(api.count('POST', '/positions')).toBe(1);
 	});
 
@@ -132,7 +132,7 @@ describe('401 on a request that is not a GET', () => {
 		expect(error).toBeInstanceOf(CapitalAuthError);
 		expect(error.message).toContain('DEFAULT');
 		expect(error.message).toContain('ACC2');
-		expect(error.message).toContain('was not sent again');
+		expect(error.message).toContain('Nothing was sent on another account');
 		expect(api.count('DELETE', '/positions/DEAL1')).toBe(1);
 		// The cache says where the session really is, never where it was meant to be.
 		expect(store.get()).toMatchObject({ cst: 'NEW', accountId: 'DEFAULT' });
@@ -179,7 +179,7 @@ describe('401 on a request that is not a GET', () => {
 		const api = expiringBroker({ defaultAccount: 'ACC1' });
 		const { client } = clientOn('ACC1', api);
 
-		const error = await failure(client.switchAccount('ACC2'));
+		const error = await failure(client.request('PUT', '/session', { body: { accountId: 'ACC2' } }));
 
 		expect(error).toBeInstanceOf(CapitalAuthError);
 		expect(api.calls).toHaveLength(1);

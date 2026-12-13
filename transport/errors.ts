@@ -17,6 +17,17 @@ export class CapitalAuthError extends CapitalApiError {
 	}
 }
 
+/**
+ * The session could not be put on the account selected with switchAccount, or that
+ * could not be confirmed. Nothing may be sent on the session until an account is chosen.
+ */
+export class CapitalAccountError extends CapitalAuthError {
+	constructor(message: string, statusCode: number, body?: unknown) {
+		super(message, statusCode, body);
+		this.name = 'CapitalAccountError';
+	}
+}
+
 /** Port of the CLI's error-body parsing: errorCode > message > error > stringified > raw. */
 export function extractErrorMessage(status: number, body: unknown): string {
 	if (body && typeof body === 'object') {

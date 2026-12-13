@@ -1,6 +1,8 @@
 import { apiBaseUrl } from './urls';
 import {
 	authFailureMessage,
+	brokerErrorCode,
+	CapitalAccountError,
 	CapitalApiError,
 	CapitalAuthError,
 	CapitalRateLimitError,
@@ -20,6 +22,8 @@ import type {
 } from './types';
 
 const SESSION_MAX_AGE_MS = 540_000; // 9 minutes, matching the CLI
+const ACCOUNT_ALREADY_ACTIVE = 'error.not-different.accountId';
+
 const USER_AGENT = 'n8n-nodes-capitalcom (+https://github.com/SimonTarara62/capitalcom-n8n)';
 
 export interface CapitalClientOptions {
@@ -34,6 +38,17 @@ export interface RequestOptions {
 	body?: unknown;
 	qs?: Record<string, unknown>;
 	retryOnAuth?: boolean;
+	/**
+	 * Send on whatever account the session is on, without selecting the remembered one
+	 * first. Only for reads that do not depend on the account, such as GET /accounts.
+	 */
+	anyAccount?: boolean;
+}
+
+export interface EnsureLoggedInOptions {
+	force?: boolean;
+	replacing?: string;
+	accountOptional?: boolean;
 }
 
 /** Case-insensitive header read (n8n/undici lower-case header names). */
@@ -67,6 +82,12 @@ export class CapitalClient {
 	 * account, and a request sent before the switch has finished would land there.
 	 */
 	private renewal: Promise<SessionTokens> | null = null;
+	/**
+	 * The renewal of the latest switchAccount. While it is the one in flight, others
+	 * wait for it as for a login, but its failure is its own: a refused switch says
+	 * nothing about their requests. Compared by identity, so nothing has to be cleared.
+	 */
+	private switchRenewal: Promise<SessionTokens> | null = null;
 
 	constructor(opts: CapitalClientOptions) {
 		this.creds = opts.credentials;
@@ -89,9 +110,18 @@ export class CapitalClient {
 		};
 	}
 
-	/** Logs in. Callers that arrive while a login is in flight share its session. */
+	/**
+	 * Logs in, whatever the cache holds. The account selected with switchAccount is
+	 * selected again on the new session.
+	 */
 	async login(): Promise<SessionTokens> {
-		return this.renew(() => this.performLogin());
+		return this.session({ force: true });
+	}
+
+	/** A login that puts the new session on the selected account, if there is one. */
+	private loginOnSelection(): Promise<SessionTokens> {
+		const selected = this.store.get()?.selectedAccountId;
+		return this.renew(() => (selected ? this.loginOnAccount(selected) : this.performLogin()));
 	}
 
 	private renew(work: () => Promise<SessionTokens>): Promise<SessionTokens> {
@@ -142,65 +172,106 @@ export class CapitalClient {
 			lastUsedAt: this.now(),
 			accountId: typeof accountId === 'string' ? accountId : undefined,
 		};
+		// The selection outlives the session it was made in.
+		const selected = this.store.get()?.selectedAccountId;
+		if (selected) tokens.selectedAccountId = selected;
 		this.store.set(tokens);
 		return tokens;
 	}
 
 	/**
-	 * Logs in and puts the new session on `accountId`, the account the ended session was
-	 * on. A new session starts on the default account, so the previous one is selected
-	 * again and then read back with GET /session. Throws CapitalAuthError when that
-	 * cannot be done or confirmed: the caller must not send its request again then.
+	 * Logs in and puts the new session on `accountId`. A new session starts on the
+	 * default account, so the wanted one is selected and then read back with
+	 * GET /session. Throws CapitalAuthError when that cannot be done or confirmed: no
+	 * request may be sent on the session then.
 	 */
 	private async loginOnAccount(accountId: string): Promise<SessionTokens> {
-		const fresh = await this.performLogin();
-		if (fresh.accountId === accountId) return fresh;
+		const tokens = await this.putOnAccount(await this.performLogin(), accountId, false);
+		if (!tokens) throw new CapitalAuthError('Authentication failed: the new session was not accepted', 401);
+		return tokens;
+	}
 
-		const notRenewed = (res: HttpResponse): CapitalApiError => {
+	/**
+	 * Puts a cached session that is alive, but not on the selected account, back on it.
+	 * That is the state a failed attempt leaves behind; trying again costs no login. If
+	 * the session turns out to have ended, a new login takes its place.
+	 */
+	private async backOnAccount(cached: SessionTokens, accountId: string): Promise<SessionTokens> {
+		return (await this.putOnAccount(cached, accountId, true)) ?? this.loginOnAccount(accountId);
+	}
+
+	/**
+	 * Selects `accountId` on the session of `tokens` and reads it back. These calls go
+	 * straight to the requester: they are part of the renewal that request() waits for,
+	 * and must never start a renewal of their own. With `mayHaveEnded`, a 401 resolves
+	 * to null instead of failing: the session has ended and the caller can log in.
+	 */
+	private async putOnAccount(
+		tokens: SessionTokens,
+		accountId: string,
+		mayHaveEnded: boolean,
+	): Promise<SessionTokens | null> {
+		if (tokens.accountId === accountId) return tokens;
+
+		const ended = (res: HttpResponse): boolean => mayHaveEnded && res.statusCode === 401;
+		const refused = (res: HttpResponse): CapitalApiError => {
 			if (isRateLimited(res.statusCode, res.body)) {
 				return new CapitalRateLimitError(rateLimitMessage(res.statusCode, res.body, 'read'), res.statusCode, res.body);
 			}
-			return new CapitalAuthError(
-				`Authentication failed: the session has ended and could not be renewed on account ${accountId} ` +
-					`(${extractErrorMessage(res.statusCode, res.body)}). The request was not sent again.`,
+			return new CapitalAccountError(
+				`Authentication failed: account ${accountId} could not be selected for the session ` +
+					`(${extractErrorMessage(res.statusCode, res.body)}). Nothing was sent on another account. ` +
+					'Select an account with Switch Account, then repeat the request.',
 				res.statusCode,
 				res.body,
 			);
 		};
 
-		// These calls go straight to the requester: they are part of the renewal that
-		// request() waits for, and must never start a renewal of their own.
 		const switched = await this.requester({
 			method: 'PUT',
 			url: this.url('/session'),
-			headers: this.authHeaders(fresh),
+			headers: this.authHeaders(tokens),
 			body: { accountId },
 		});
-		if (switched.statusCode >= 400) throw notRenewed(switched);
+		if (ended(switched)) return null;
+		// "Not different" means the session is on the account already; the read-back decides.
+		if (switched.statusCode >= 400 && brokerErrorCode(switched.body) !== ACCOUNT_ALREADY_ACTIVE) {
+			throw refused(switched);
+		}
 
 		const session = await this.requester({
 			method: 'GET',
 			url: this.url('/session'),
-			headers: this.authHeaders(fresh),
+			headers: this.authHeaders(tokens),
 		});
-		if (session.statusCode >= 400) throw notRenewed(session);
+		if (ended(session)) return null;
+		if (session.statusCode >= 400) throw refused(session);
 
 		const reported =
 			session.body && typeof session.body === 'object'
 				? (session.body as Record<string, unknown>).accountId
 				: undefined;
 		const active = typeof reported === 'string' ? reported : undefined;
-		const tokens: SessionTokens = { ...fresh, accountId: active, lastUsedAt: this.now() };
-		this.store.set(tokens); // where the session really is, whatever was asked for
+		// Where the session really is, whatever was asked for. The selection stays. If
+		// another client put a newer session in the store meanwhile, that one is left alone.
+		const stored = this.store.get();
+		const sameSession = !stored || stored.cst === tokens.cst;
+		const current: SessionTokens = {
+			...(stored && sameSession ? stored : tokens),
+			accountId: active,
+			lastUsedAt: this.now(),
+		};
+		if (sameSession) this.store.set(current);
 		if (active !== accountId) {
-			throw new CapitalAuthError(
-				`Authentication failed: the session was renewed, but the broker reports account ${active ?? '(unknown)'} ` +
-					`as active instead of account ${accountId}. The request was not sent again.`,
+			throw new CapitalAccountError(
+				`Authentication failed: the broker reports account ${active ?? '(unknown)'} as active ` +
+					`instead of account ${accountId}. Nothing was sent on another account. ` +
+					'Select an account with Switch Account, then repeat the request.',
 				401,
 				session.body,
 			);
 		}
-		return tokens;
+		return current;
 	}
 
 	/**
@@ -208,11 +279,17 @@ export class CapitalClient {
 	 * together share one login: the first starts it, the others wait for it, and one
 	 * whose answer arrives after the login has finished takes the session already there.
 	 */
-	private async renewAfterRejection(stale: SessionTokens): Promise<SessionTokens> {
-		if (this.renewal) return this.renewal;
+	private async renewAfterRejection(stale: SessionTokens, anyAccount: boolean): Promise<SessionTokens> {
+		for (;;) {
+			const inFlight = this.renewal;
+			if (!inFlight) break;
+			// A login or restore in flight is shared; request() checks its account.
+			if (inFlight !== this.switchRenewal) return inFlight;
+			await inFlight.catch(() => undefined);
+		}
 		const current = this.store.get();
 		if (current && current.cst !== stale.cst && !this.isExpired(current)) return current;
-		const accountId = stale.accountId;
+		const accountId = anyAccount ? undefined : (stale.selectedAccountId ?? stale.accountId);
 		return this.renew(() => (accountId ? this.loginOnAccount(accountId) : this.performLogin()));
 	}
 
@@ -222,15 +299,69 @@ export class CapitalClient {
 
 	/**
 	 * Returns the cached session while it looks alive, otherwise logs in. Waits for a
-	 * login that is in flight and returns its session.
-	 * `force` skips the cache: for a caller that was told by the broker that the
-	 * session has ended (a stream closed with code 1008), where the age says nothing.
+	 * login that is in flight. The session it returns is on the account selected with
+	 * switchAccount, if one was selected.
+	 *
+	 * - `replacing`: the CST of a session the broker has ended (a stream closed with code
+	 *   1008). The cache is skipped only while it still holds that session, so repeated
+	 *   attempts after a failure do not each cost a login.
+	 * - `force`: skip the cache whatever it holds.
+	 * - `accountOptional`: for a caller that does not depend on the account (the price
+	 *   stream). If the broker refuses the selected account, the session is returned as
+	 *   it is instead of failing; requests still refuse to use it.
 	 */
-	async ensureLoggedIn(options: { force?: boolean } = {}): Promise<SessionTokens> {
-		if (this.renewal) return this.renewal;
-		const cached = this.store.get();
-		if (!options.force && cached && !this.isExpired(cached)) return cached;
-		return this.login();
+	async ensureLoggedIn(options: EnsureLoggedInOptions = {}): Promise<SessionTokens> {
+		const session = this.session({ force: options.force, replacing: options.replacing });
+		if (!options.accountOptional) return session;
+		return session.catch((error: unknown) => {
+			// Only a refusal counts: the broker said no to the account (a 4xx other than
+			// 401). After an answer that leaves the outcome open, the next attempt may
+			// succeed and costs no login, so failing here is the better choice.
+			const refused =
+				error instanceof CapitalAccountError &&
+				error.statusCode >= 400 &&
+				error.statusCode < 500 &&
+				error.statusCode !== 401;
+			const cached = this.store.get();
+			return refused && cached && !this.isExpired(cached) ? cached : Promise.reject(error);
+		});
+	}
+
+	/**
+	 * `anyAccount` takes the session on whatever account it is: for reads that do not
+	 * depend on the account, so that a selection that can no longer be restored does not
+	 * stand in the way of listing the accounts to choose from.
+	 */
+	private async session(options: {
+		force?: boolean;
+		replacing?: string;
+		anyAccount?: boolean;
+	}): Promise<SessionTokens> {
+		let force = options.force === true;
+		for (;;) {
+			// Wait for whatever is in flight, then judge the result from the store: the
+			// renewal may have been somebody else's kind (a login without the account, a
+			// switch), so its tokens are not taken on trust.
+			const inFlight = this.renewal;
+			if (inFlight) {
+				const before = this.store.get()?.cst;
+				if (options.anyAccount || inFlight === this.switchRenewal) await inFlight.catch(() => undefined);
+				else await inFlight; // a login that fails is this caller's failure too
+				// A new session that arrived meanwhile is as new as a forced login would be.
+				if (this.store.get()?.cst !== before) force = false;
+				continue;
+			}
+			const cached = this.store.get();
+			const replace = force || (options.replacing !== undefined && cached?.cst === options.replacing);
+			if (cached && !replace && !this.isExpired(cached)) {
+				const selected = cached.selectedAccountId;
+				if (options.anyAccount || !selected || cached.accountId === selected) return cached;
+				return this.renew(() => this.backOnAccount(cached, selected));
+			}
+			// No await since the check above, so the renewal started here is this caller's own.
+			if (options.anyAccount) return this.renew(() => this.performLogin());
+			return this.loginOnSelection();
+		}
 	}
 
 	private authHeaders(tokens: SessionTokens): Record<string, string> {
@@ -248,8 +379,11 @@ export class CapitalClient {
 	 * /session that change something are never retried.
 	 */
 	async request(method: HttpMethod, path: string, options: RequestOptions = {}): Promise<unknown> {
+		if (options.anyAccount && method !== 'GET') {
+			throw new CapitalApiError('anyAccount is for GET requests only: nothing was sent', 400);
+		}
 		const retryOnAuth = options.retryOnAuth ?? true;
-		let tokens = await this.ensureLoggedIn();
+		let tokens = await this.session({ anyAccount: options.anyAccount });
 		let authRetried = false;
 
 		const kind = rateLimitKind(method, path);
@@ -280,7 +414,8 @@ export class CapitalClient {
 				}
 				authRetried = true;
 				const sentOn = tokens.accountId;
-				tokens = await this.renewAfterRejection(tokens);
+				tokens = await this.renewAfterRejection(tokens, options.anyAccount === true);
+				if (options.anyAccount) continue;
 				if (!sentOn && !isGet) {
 					throw new CapitalAuthError(
 						'Authentication failed: the session has ended and was renewed, but the account the request ' +
@@ -320,10 +455,86 @@ export class CapitalClient {
 		}
 	}
 
+	/**
+	 * Selects an account and remembers the choice: every later login selects it again
+	 * before a request is sent, until another account is chosen here.
+	 *
+	 * The switch runs like a login: one at a time, and requests that arrive meanwhile
+	 * wait for it and then go out on the new selection. It does not need the remembered
+	 * account to be restorable, so it is also the way out when that one is gone. If the
+	 * cached session has ended at the broker, it logs in once and switches on the new
+	 * session; that is safe to repeat, because the call names its account.
+	 */
 	async switchAccount(accountId: string): Promise<unknown> {
-		const body = await this.request('PUT', '/session', { body: { accountId } });
-		const cached = this.store.get();
-		if (cached) this.store.set({ ...cached, accountId, lastUsedAt: this.now() });
+		while (this.renewal) await this.renewal.catch(() => undefined);
+
+		let body: unknown;
+		const switched = this.renew(async () => {
+			const ok = await this.rateLimiter.acquire('global');
+			if (!ok) throw new CapitalApiError('Rate limit timeout', 429);
+
+			const cached = this.store.get();
+			let tokens = cached && !this.isExpired(cached) ? cached : await this.performLogin();
+			let res = await this.putAccount(tokens, accountId);
+			if (res.statusCode === 401 && tokens === cached) {
+				tokens = await this.performLogin();
+				res = await this.putAccount(tokens, accountId);
+			}
+
+			const alreadyActive = brokerErrorCode(res.body) === ACCOUNT_ALREADY_ACTIVE;
+			if (res.statusCode >= 400 && !alreadyActive) {
+				const limited = isRateLimited(res.statusCode, res.body);
+				// A 4xx is a refusal: nothing changed. Anything else leaves the outcome open.
+				if (limited || res.statusCode >= 500) this.forgetAccount(tokens);
+				if (limited) {
+					throw new CapitalRateLimitError(rateLimitMessage(res.statusCode, res.body, 'read'), res.statusCode, res.body);
+				}
+				if (res.statusCode === 401 || res.statusCode === 403) {
+					throw new CapitalAuthError(
+						authFailureMessage('Authentication failed', res.statusCode, res.body),
+						res.statusCode,
+						res.body,
+					);
+				}
+				throw new CapitalApiError(extractErrorMessage(res.statusCode, res.body), res.statusCode, undefined, res.body);
+			}
+
+			// The broker refuses a switch to the account that is already active. That is
+			// the state the caller asked for, and the choice still has to be remembered.
+			body = alreadyActive ? { accountId, alreadyActive: true } : res.body;
+			const current: SessionTokens = {
+				...tokens,
+				accountId,
+				selectedAccountId: accountId,
+				lastUsedAt: this.now(),
+			};
+			this.store.set(current);
+			return current;
+		});
+		this.switchRenewal = switched;
+		await switched;
 		return body;
+	}
+
+	private putAccount(tokens: SessionTokens, accountId: string): Promise<HttpResponse> {
+		return this.requester({
+			method: 'PUT',
+			url: this.url('/session'),
+			headers: this.authHeaders(tokens),
+			body: { accountId },
+		}).catch((error: unknown) => {
+			// No answer at all: the broker may or may not have switched.
+			this.forgetAccount(tokens);
+			return Promise.reject(error);
+		});
+	}
+
+	/**
+	 * Marks the account of a session as not known, after a switch whose outcome is open.
+	 * The next request then selects the remembered account and reads it back first.
+	 */
+	private forgetAccount(tokens: SessionTokens): void {
+		const stored = this.store.get();
+		if (stored && stored.cst === tokens.cst) this.store.set({ ...stored, accountId: undefined });
 	}
 }

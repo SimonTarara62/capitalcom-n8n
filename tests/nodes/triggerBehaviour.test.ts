@@ -8,12 +8,13 @@ import { createClient } from '../../nodes/CapitalCom/transport';
 
 const mockEnsureLoggedIn = jest.fn<
 	Promise<{ cst: string; xSecurityToken: string }>,
-	[options?: { force?: boolean }]
+	[options?: { replacing?: string; accountOptional?: boolean }]
 >(async () => ({ cst: 'CST1', xSecurityToken: 'TOK1' }));
 
 jest.mock('../../nodes/CapitalCom/transport', () => ({
 	createClient: jest.fn(async () => ({
-		ensureLoggedIn: (options?: { force?: boolean }) => mockEnsureLoggedIn(options),
+		ensureLoggedIn: (options?: { replacing?: string; accountOptional?: boolean }) =>
+			mockEnsureLoggedIn(options),
 	})),
 }));
 
@@ -286,8 +287,9 @@ it('pings every 60 seconds, well inside the 5 minutes of silence the server allo
 });
 
 describe('session revoked', () => {
+	/** Calls that name the revoked session (CST1) as the one to replace. */
 	const forcedLogins = () =>
-		mockEnsureLoggedIn.mock.calls.filter(([options]) => options?.force === true).length;
+		mockEnsureLoggedIn.mock.calls.filter(([options]) => options?.replacing === 'CST1').length;
 
 	it('logs in again before reconnecting after close code 1008', async () => {
 		jest.useFakeTimers();
@@ -368,6 +370,32 @@ describe('session revoked', () => {
 		} finally {
 			jest.useRealTimers();
 		}
+	});
+
+	it('keeps naming the revoked session while the new login fails, and backs off', async () => {
+		jest.useFakeTimers();
+		try {
+			const { socket } = await startTrigger();
+			socket.fireOpen();
+			mockEnsureLoggedIn.mockRejectedValueOnce(new Error('HTTP 429: error.too-many.requests'));
+
+			socket.fireClose(1008, 'session revoked');
+			await jest.advanceTimersByTimeAsync(2_500); // first attempt: the login fails
+			expect(FakeSocket.instances).toHaveLength(1);
+			await jest.advanceTimersByTimeAsync(4_500); // second attempt, after a longer pause
+
+			expect(FakeSocket.instances).toHaveLength(2);
+			// Which session to replace is the client's to judge: it logs in only while the
+			// cached session is still the revoked one, so a failed attempt costs no extra login.
+			expect(forcedLogins()).toBe(2);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	it('asks the client for a session that does not have to be on the selected account', async () => {
+		await startTrigger();
+		expect(mockEnsureLoggedIn).toHaveBeenCalledWith(expect.objectContaining({ accountOptional: true }));
 	});
 
 	it('resets the backoff once the renewed session delivers a message', async () => {
