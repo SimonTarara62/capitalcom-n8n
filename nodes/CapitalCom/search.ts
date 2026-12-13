@@ -17,7 +17,9 @@ export async function searchAccounts(
 	filter?: string,
 ): Promise<INodeListSearchResult> {
 	const client = await createClient(this);
-	const data = (await client.request('GET', '/accounts')) as IDataObject;
+	// The list of accounts is the same on every account, and it is what the user picks from
+	// when the remembered account can no longer be selected — so it must not depend on it.
+	const data = (await client.request('GET', '/accounts', { anyAccount: true })) as IDataObject;
 	const accounts = (data.accounts ?? []) as IDataObject[];
 	return applyFilter(
 		accounts.map((a) => ({

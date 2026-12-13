@@ -173,14 +173,16 @@ message names the limit and the wait is yours to plan.
   there is no way to make the broker ignore a repeated order.
 - **The account chosen with Session → Switch Account is remembered.** A new session always
   starts on the default account, so after every new login — a session that expired between
-  two executions, or one that ended while a request was on its way — the node selects the
-  chosen account again and reads it back from the broker before it sends anything. If that
-  cannot be done or confirmed, the request is **not** sent and the node reports an
-  authentication failure; it never falls back to the default account. Choose an account
-  again with Switch Account to get out of that state (choosing the default account works
-  too, and choosing the account that is already active is not a failure). The choice is kept
-  per workflow, next to the cached session in the workflow's static data, which n8n saves
-  for active workflows only: a manual test run starts on the default account each time.
+  two executions, or one that ended while a request was on its way — the node puts the
+  session back on the chosen account and has the broker confirm it before it sends anything.
+  If that cannot be done or confirmed, requests are **not** sent and the node reports an
+  authentication failure instead of using the default account. Choose an account again with
+  Switch Account to get out of that state: the account list still loads, choosing the default
+  account works, and choosing the account that is already active is not a failure. The
+  choice is kept per workflow, next to the cached session in the workflow's static data,
+  which n8n saves for active workflows only: a manual test run starts on the default account
+  each time. Executions of one workflow that overlap and switch accounts at the same time
+  are not coordinated with each other; give such workflows one account each.
 - **When a session ends while a request is on its way** (HTTP `401`), the node logs in once
   and sends the request once more, on the same account as before. A retried order never
   lands on another account.
@@ -190,7 +192,9 @@ message names the limit and the wait is yours to plan.
 - **Stream disconnects**: the server closes a connection after 5 minutes without a message
   in either direction (the 60-second ping prevents that), with code `4500` when it cannot
   deliver fast enough, and with `1008` when the session has ended. The trigger reconnects and
-  subscribes again in each case, with a growing pause between attempts.
+  subscribes again in each case, with a growing pause between attempts. Its login also goes
+  back to the account chosen with Switch Account; if that account cannot be restored, the
+  stream still connects, on the session as it is.
 - **Switching the account removes stream subscriptions.** After **Session → Switch Account**
   the server drops the subscriptions of that session's stream while the connection stays
   open, and sends nothing that says so — the trigger cannot tell this apart from a quiet

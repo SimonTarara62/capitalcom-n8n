@@ -1,4 +1,4 @@
-import { CapitalAuthError } from '../../transport/errors';
+import { CapitalAccountError, CapitalAuthError } from '../../transport/errors';
 import { CapitalClient } from '../../transport/client';
 import { RateLimiter } from '../../transport/rateLimit';
 import { MemoryStore } from './helpers';
@@ -29,6 +29,8 @@ function fakeBroker(opts: { unavailable?: string[] } = {}) {
 	const calls: string[] = [];
 	const unavailable = new Set(opts.unavailable ?? []);
 	let logins = 0;
+	/** When set, the next PUT /session is applied by the broker but answered with this. */
+	let lostAnswer: HttpResponse | undefined;
 
 	const fn = async (spec: HttpRequestSpec): Promise<HttpResponse> => {
 		const path = spec.url.replace(/^.*\/api\/v1/, '');
@@ -48,6 +50,11 @@ function fakeBroker(opts: { unavailable?: string[] } = {}) {
 			if (unavailable.has(wanted)) return fail(400, 'error.invalid.accountId');
 			if (wanted === active) return fail(400, 'error.not-different.accountId');
 			sessions.set(cst, wanted);
+			if (lostAnswer) {
+				const answer = lostAnswer;
+				lostAnswer = undefined;
+				return answer;
+			}
 			return ok({ dealingEnabled: true });
 		}
 		if (spec.method === 'GET' && path === '/session') return ok({ accountId: active });
@@ -59,6 +66,9 @@ function fakeBroker(opts: { unavailable?: string[] } = {}) {
 		calls,
 		unavailable,
 		endSession: (cst: string) => sessions.delete(cst),
+		loseNextSwitchAnswer: (answer: HttpResponse) => {
+			lostAnswer = answer;
+		},
 		logins: () => logins,
 		/** Requests other than the session bookkeeping, as "METHOD path session@account". */
 		sent: () => calls.filter((c) => !c.includes('/session')),
@@ -183,7 +193,7 @@ describe('when the selected account cannot be selected again', () => {
 		expect(error).toBeInstanceOf(CapitalAuthError);
 		expect(error.message).toContain('ACC2');
 		expect(error.message).toContain('error.invalid.accountId');
-		expect(error.message).toContain('was not sent');
+		expect(error.message).toContain('Nothing was sent on another account');
 		expect(api.sent()).toEqual([]);
 	});
 
@@ -255,5 +265,184 @@ describe('a cached session that is not on the selected account', () => {
 		expect(body).toEqual({ sentOn: 'ACC2' });
 		expect(api.sent()).toEqual(['POST /positions S2@ACC2']);
 		expect(api.logins()).toBe(2);
+	});
+});
+
+describe('switchAccount and other requests at the same time', () => {
+	it('a request that arrives during the switch waits and goes out on the new account', async () => {
+		const { client, api, expire } = setup();
+		await client.switchAccount('ACC2');
+		expire(); // the switch below has to log in first: the new session starts on DEFAULT
+		api.calls.length = 0;
+
+		const [, body] = await Promise.all([
+			client.switchAccount('ACC3'),
+			client.request('POST', '/positions', { body: {} }),
+		]);
+
+		expect(body).toEqual({ sentOn: 'ACC3' });
+		expect(api.sent()).toEqual(['POST /positions S2@ACC3']);
+	});
+
+	it('a request that arrives during a switch that fails is never sent on the default account', async () => {
+		const { client, api, expire } = setup({ unavailable: ['ACC3'] });
+		await client.switchAccount('ACC2');
+		expire();
+		api.calls.length = 0;
+
+		const results = await Promise.allSettled([
+			client.switchAccount('ACC3'),
+			client.request('POST', '/positions', { body: {} }),
+		]);
+
+		expect(results[0].status).toBe('rejected');
+		expect(api.sent().filter((call) => !call.endsWith('@ACC2'))).toEqual([]);
+	});
+
+	it('a read that does not depend on the account never lends its login to an order', async () => {
+		const { client, api, expire } = setup();
+		await client.switchAccount('ACC2');
+		expire();
+		api.calls.length = 0;
+
+		await Promise.all([
+			client.request('GET', '/accounts', { anyAccount: true }),
+			client.request('POST', '/positions', { body: {} }),
+		]);
+
+		expect(api.sent()).toContain('POST /positions S2@ACC2');
+		expect(api.sent().filter((call) => call.startsWith('POST /positions'))).toHaveLength(1);
+	});
+});
+
+describe('switchAccount when things go wrong', () => {
+	it('logs in once and switches when the cached session has ended at the broker', async () => {
+		const { client, api, store } = setup();
+		await client.request('GET', '/accounts');
+		api.endSession('S1');
+
+		await client.switchAccount('ACC2');
+
+		expect(api.logins()).toBe(2);
+		expect(store.get()).toMatchObject({ cst: 'S2', accountId: 'ACC2', selectedAccountId: 'ACC2' });
+	});
+
+	it('does not trust the cached account after an answer that leaves the outcome open', async () => {
+		const { client, api, store } = setup();
+		await client.switchAccount('ACC2');
+		api.loseNextSwitchAnswer(fail(500, 'error.internal')); // the broker did switch to ACC3
+
+		await failure(client.switchAccount('ACC3'));
+		expect(store.get()).toMatchObject({ selectedAccountId: 'ACC2' });
+		expect(store.get()!.accountId).toBeUndefined();
+		api.calls.length = 0;
+
+		const body = await client.request('POST', '/positions', { body: {} });
+
+		// Back on the account that is still the selected one, confirmed before sending.
+		expect(body).toEqual({ sentOn: 'ACC2' });
+		expect(api.calls).toEqual(['PUT /session S1@ACC3', 'GET /session S1@ACC2', 'POST /positions S1@ACC2']);
+	});
+
+	it('keeps the selection when the broker refuses the other account', async () => {
+		const { client, store } = setup({ unavailable: ['ACC3'] });
+		await client.switchAccount('ACC2');
+
+		const error = await failure(client.switchAccount('ACC3'));
+
+		expect(error.message).toContain('error.invalid.accountId');
+		expect(store.get()).toMatchObject({ accountId: 'ACC2', selectedAccountId: 'ACC2' });
+	});
+});
+
+describe('a session whose account is not known', () => {
+	it('is read back from the broker before a request is sent', async () => {
+		const { client, api, store } = setup();
+		await client.switchAccount('ACC2');
+		store.set({ ...store.get()!, accountId: undefined });
+		api.calls.length = 0;
+
+		const body = await client.request('POST', '/positions', { body: {} });
+
+		expect(body).toEqual({ sentOn: 'ACC2' });
+		// The broker refuses the switch as "not different"; the read-back decides.
+		expect(api.calls).toEqual(['PUT /session S1@ACC2', 'GET /session S1@ACC2', 'POST /positions S1@ACC2']);
+	});
+});
+
+describe('ensureLoggedIn({ replacing })', () => {
+	it('logs in again while the cached session is the one that was revoked', async () => {
+		const { client, api } = setup();
+		await client.request('GET', '/accounts');
+
+		const tokens = await client.ensureLoggedIn({ replacing: 'S1' });
+
+		expect(tokens.cst).toBe('S2');
+		expect(api.logins()).toBe(2);
+	});
+
+	it('takes the cached session when it is already a newer one', async () => {
+		const { client, api } = setup();
+		await client.request('GET', '/accounts');
+		await client.ensureLoggedIn({ replacing: 'S1' });
+
+		const tokens = await client.ensureLoggedIn({ replacing: 'S1' });
+
+		expect(tokens.cst).toBe('S2');
+		expect(api.logins()).toBe(2);
+	});
+
+	it('does not log in again on every attempt when the selected account cannot be restored', async () => {
+		const { client, api } = setup();
+		await client.switchAccount('ACC2');
+		api.unavailable.add('ACC2');
+
+		const first = await failure(client.ensureLoggedIn({ replacing: 'S1' }));
+		await failure(client.ensureLoggedIn({ replacing: 'S1' }));
+		await failure(client.ensureLoggedIn({ replacing: 'S1' }));
+
+		expect(first).toBeInstanceOf(CapitalAccountError);
+		expect(api.logins()).toBe(2);
+	});
+
+	it('with accountOptional, returns the new session although the selected account cannot be restored', async () => {
+		const { client, api, store } = setup();
+		await client.switchAccount('ACC2');
+		api.unavailable.add('ACC2');
+
+		const tokens = await client.ensureLoggedIn({ replacing: 'S1', accountOptional: true });
+		const again = await client.ensureLoggedIn({ replacing: 'S1', accountOptional: true });
+
+		expect(tokens.cst).toBe('S2');
+		expect(again.cst).toBe('S2');
+		expect(api.logins()).toBe(2);
+		// The selection is still there, and still stops requests that depend on the account.
+		expect(store.get()!.selectedAccountId).toBe('ACC2');
+		await expect(client.request('POST', '/positions', { body: {} })).rejects.toBeInstanceOf(CapitalAccountError);
+	});
+
+	it('with accountOptional, still fails when the login itself fails', async () => {
+		const { client } = setup();
+		await client.request('GET', '/accounts');
+		const limited = new CapitalClient({
+			credentials: creds,
+			requester: async () => fail(429, 'error.too-many.requests'),
+			store: new MemoryStore(),
+		});
+
+		await expect(limited.ensureLoggedIn({ accountOptional: true })).rejects.toThrow(/rate limit/);
+	});
+});
+
+describe('a read that does not depend on the account', () => {
+	it('is answered although the selected account cannot be restored', async () => {
+		const { client, api, expire } = setup();
+		await client.switchAccount('ACC2');
+		api.unavailable.add('ACC2');
+		expire();
+
+		const body = await client.request('GET', '/accounts', { anyAccount: true });
+
+		expect(body).toEqual({ sentOn: 'DEFAULT' });
 	});
 });

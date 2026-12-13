@@ -182,9 +182,11 @@ export class CapitalComTrigger implements INodeType {
 		let connection: AbortController | undefined;
 		let attempts = 0;
 		// Set when the server says the session has ended (close code 1008, or a message
-		// carrying error.invalid.session.token). The cached session still looks young
-		// then, so the next connect() must log in again instead of reusing it.
-		let sessionRevoked = false;
+		// carrying error.invalid.session.token): the CST of that session. The cached
+		// session still looks young then, so the next connect() must log in again instead
+		// of reusing it — but only while the cache still holds that very session, so that
+		// attempts after a failed one do not each spend a login.
+		let revokedCst: string | undefined;
 
 		/** Drop the current connection: detach its listeners, stop its ping loop, close its socket. */
 		const supersede = (): void => {
@@ -234,10 +236,12 @@ export class CapitalComTrigger implements INodeType {
 			// lifetime signal is re-checked after each one.
 			const client = await createClient(this);
 			if (lifetime.signal.aborted) return;
-			const renewed = sessionRevoked;
-			const session = await client.ensureLoggedIn({ force: renewed });
+			const renewed = revokedCst !== undefined;
+			// The stream does not depend on the account: if the account selected with
+			// Switch Account cannot be restored, it still connects on the session as it is.
+			const session = await client.ensureLoggedIn({ replacing: revokedCst, accountOptional: true });
 			if (lifetime.signal.aborted) return;
-			sessionRevoked = false;
+			revokedCst = undefined;
 			// After a renewed login an open socket proves nothing yet: a session that is
 			// revoked again straight away would otherwise reset the backoff on every round
 			// and spend the broker's login allowance (20 per 5 minutes per API key).
@@ -282,7 +286,7 @@ export class CapitalComTrigger implements INodeType {
 					}
 					if (isSessionRevokedMessage(raw)) {
 						this.logger.warn('Capital.com Trigger session is no longer valid; logging in again');
-						sessionRevoked = true;
+						revokedCst = tokens.cst;
 						try {
 							ws.close(); // 'close' drives the reconnect
 						} catch {
@@ -306,7 +310,7 @@ export class CapitalComTrigger implements INodeType {
 					if (socket !== ws) return;
 					this.logger.warn(`Capital.com Trigger socket closed (${describeSocketClose(event)})`);
 					const { code, reason } = (event ?? {}) as { code?: unknown; reason?: unknown };
-					if (isSessionRevokedClose(code, reason)) sessionRevoked = true;
+					if (isSessionRevokedClose(code, reason)) revokedCst = tokens.cst;
 					socket = undefined;
 					connection = undefined;
 					conn.abort(); // stops this connection's ping loop and detaches its listeners

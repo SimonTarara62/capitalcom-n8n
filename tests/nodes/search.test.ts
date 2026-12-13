@@ -1,4 +1,5 @@
 import { searchAccounts, searchWatchlists } from '../../nodes/CapitalCom/search';
+import { createClient } from '../../nodes/CapitalCom/transport';
 
 jest.mock('../../nodes/CapitalCom/transport', () => ({
 	createClient: jest.fn(async () => ({
@@ -23,6 +24,12 @@ describe('listSearch handlers', () => {
 			{ name: 'USD 4', value: '111' },
 			{ name: 'EUR', value: '222' },
 		]);
+	});
+
+	it('lists accounts whatever account is selected, so the list still loads when a selection cannot be restored', async () => {
+		await searchAccounts.call(ctx);
+		const client = await (createClient as jest.Mock).mock.results.at(-1)!.value;
+		expect(client.request).toHaveBeenCalledWith('GET', '/accounts', { anyAccount: true });
 	});
 
 	it('filters case-insensitively on the display name', async () => {
