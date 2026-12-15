@@ -11,6 +11,7 @@ import {
 import { WS_URL } from '../../transport';
 import {
 	assertEpicCount,
+	assertResolutions,
 	buildPing,
 	buildSubscribeForStream,
 	isSessionRevokedClose,
@@ -117,7 +118,6 @@ export class CapitalComTrigger implements INodeType {
 		credentials: [{ name: 'capitalComApi', required: true }],
 		properties: [
 			{
-				// eslint-disable-next-line n8n-nodes-base/node-param-display-name-miscased
 				displayName:
 					'Unofficial community node — not affiliated with, endorsed by, or supported by Capital.com. Beta software; start with a demo account.',
 				name: 'unofficialNotice',
@@ -128,6 +128,7 @@ export class CapitalComTrigger implements INodeType {
 				displayName: 'Stream',
 				name: 'stream',
 				type: 'options',
+				required: true,
 				noDataExpression: true,
 				options: [
 					{ name: 'Candles', value: 'candles', description: 'OHLC candlestick updates' },
@@ -148,16 +149,35 @@ export class CapitalComTrigger implements INodeType {
 				displayName: 'Resolutions',
 				name: 'resolutions',
 				type: 'string',
+				required: true,
 				default: 'MINUTE',
 				displayOptions: { show: { stream: ['candles'] } },
 				description: 'Comma-separated candle resolutions (e.g. MINUTE, MINUTE_5, HOUR)',
 			},
 			{
-				displayName: 'Emit All Messages',
+				// Value saved by workflows from before 0.3.3, where this was a visible field.
+				// The option of the same name under Options takes precedence when it is set.
+				displayName: 'Emit All Messages (Legacy)',
 				name: 'emitAllMessages',
-				type: 'boolean',
+				type: 'hidden',
 				default: false,
-				description: 'Whether to emit control messages (acks, ping replies) in addition to data',
+			},
+			{
+				displayName: 'Options',
+				name: 'options',
+				type: 'collection',
+				placeholder: 'Add option',
+				default: {},
+				options: [
+					{
+						displayName: 'Emit All Messages',
+						name: 'emitAllMessages',
+						type: 'boolean',
+						default: false,
+						description:
+							'Whether to emit control messages (acks, ping replies) in addition to data',
+					},
+				],
 			},
 		],
 	};
@@ -168,7 +188,12 @@ export class CapitalComTrigger implements INodeType {
 		assertEpicCount(epics);
 		const resolutions =
 			stream === 'candles' ? parseCsv(this.getNodeParameter('resolutions', 'MINUTE') as string) : [];
-		const emitAll = this.getNodeParameter('emitAllMessages', false) as boolean;
+		// n8n refuses to run a workflow whose required field is empty, so fail here, once
+		// and with a reason, rather than on every message the stream would deliver.
+		if (stream === 'candles') assertResolutions(resolutions);
+		const options = this.getNodeParameter('options', {}) as { emitAllMessages?: boolean };
+		const emitAll =
+			options.emitAllMessages ?? (this.getNodeParameter('emitAllMessages', false) as boolean);
 
 		const RECONNECT_BASE_MS = 2000;
 		const RECONNECT_MAX_MS = 60_000;

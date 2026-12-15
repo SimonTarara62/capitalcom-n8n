@@ -151,6 +151,63 @@ it('does not emit control messages when Emit All Messages is off', async () => {
 	expect(emitted).toHaveLength(0);
 });
 
+it.each([
+	{
+		when: 'Options → Emit All Messages is on',
+		extra: { options: { emitAllMessages: true } },
+		expected: 1,
+	},
+	{
+		when: 'a workflow saved before 0.3.3 has the top-level value on',
+		extra: { emitAllMessages: true, options: {} },
+		expected: 1,
+	},
+	{
+		when: 'the top-level value is on and there is no options parameter',
+		extra: { emitAllMessages: true },
+		expected: 1,
+	},
+	{
+		when: 'Options switches an earlier top-level value off',
+		extra: { emitAllMessages: true, options: { emitAllMessages: false } },
+		expected: 0,
+	},
+])('control messages when $when', async ({ extra, expected }) => {
+	const { socket, emitted } = await startTrigger({ stream: 'prices', epics: 'GOLD', ...extra });
+	socket.fireOpen();
+	socket.fireMessage(JSON.stringify({ destination: 'ping', status: 'OK' }));
+
+	expect(emitted).toHaveLength(expected);
+});
+
+it.each(['', ' , '])(
+	'does not start a candle stream whose Resolutions field is %j',
+	async (resolutions) => {
+		await expect(startTrigger({ stream: 'candles', epics: 'GOLD', resolutions })).rejects.toThrow(
+			/at least one resolution/i,
+		);
+		expect(FakeSocket.instances).toHaveLength(0);
+	},
+);
+
+it('starts a price stream whatever the hidden Resolutions field holds', async () => {
+	const { socket } = await startTrigger({ stream: 'prices', epics: 'GOLD', resolutions: '' });
+	socket.fireOpen();
+
+	expect(JSON.parse(socket.sent[0]).destination).toBe('marketData.subscribe');
+});
+
+it('subscribes a candle stream with the resolutions given', async () => {
+	const { socket } = await startTrigger({
+		stream: 'candles',
+		epics: 'GOLD',
+		resolutions: 'MINUTE, HOUR',
+	});
+	socket.fireOpen();
+
+	expect(JSON.parse(socket.sent[0]).payload.resolutions).toEqual(['MINUTE', 'HOUR']);
+});
+
 it('sends a ping on the ping interval', async () => {
 	jest.useFakeTimers();
 	try {

@@ -6,9 +6,36 @@ on:
       - 'v*.*.*'
 
 jobs:
+  scan:
+    name: n8n scanner
+    runs-on: ubuntu-latest
+
+    permissions:
+      # The scanner is fetched from npm at run time, at its newest version on purpose.
+      # So it runs without the right to mint the npm publishing token. Neither job of
+      # this workflow uses the Actions cache: `publish` restores nothing a job could
+      # have written.
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Scan the package as n8n's review does
+        run: npm run scan
+
   publish:
     name: Publish to npm
     runs-on: ubuntu-latest
+    # No release while n8n's scanner reports a finding or a warning.
+    needs: scan
 
     permissions:
       # Required to mint an OIDC token for npm provenance attestation.
@@ -23,7 +50,6 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: '24'
-          cache: 'npm'
 
       - name: Install dependencies
         run: npm ci

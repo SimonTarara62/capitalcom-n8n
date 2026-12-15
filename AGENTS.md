@@ -24,7 +24,7 @@ surface (functional parity only; no code dependency).
 ## Before opening a PR
 
 ```bash
-npm run build && npx tsc --noEmit && npm run lint && npm test
+npm run build && npx tsc --noEmit && npm run lint && npm test && npm run scan
 ```
 
 Requires Node.js ≥ 24 (see `engines` in `package.json`).

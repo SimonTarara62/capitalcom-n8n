@@ -19,3 +19,19 @@ jobs:
       - run: npm run build
       - run: npm run lint
       - run: npm test
+
+  # n8n's scanner applies its newest lint rules, which the pinned `npm run lint` may
+  # not have yet. A separate job, so that a rule n8n adds does not turn `build` red.
+  scan:
+    runs-on: ubuntu-latest
+    # The scanner is fetched from npm at run time, at its newest version on purpose.
+    # So this job gets a read-only token and does not use the Actions cache.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run scan

@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-capitalcom",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Unofficial n8n community node for the Capital.com Open API — market data, accounts, watchlists, trading, and WebSocket streaming.",
   "keywords": [
     "n8n-community-node-package",
@@ -29,6 +29,7 @@
     "dev": "n8n-node dev",
     "lint": "n8n-node lint",
     "lintfix": "n8n-node lint --fix",
+    "scan": "npm run build && npx --yes @n8n/scan-community-package . --output scan-result.json && node -e \"const r=require('./scan-result.json');const p=[...r.findings,...r.warnings];if(r.status!=='passed'||p.length){console.error(JSON.stringify(p,null,2));process.exit(1)}\"",
     "release": "n8n-node release",
     "test": "jest",
     "test:integration": "jest --config jest.integration.config.js"

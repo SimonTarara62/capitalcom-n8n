@@ -4,6 +4,7 @@ node_modules/
 # Build output
 dist/
 *.tsbuildinfo
+scan-result.json
 
 # Internal design artifacts — never publish
 docs/internal/

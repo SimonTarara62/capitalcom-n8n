@@ -3,6 +3,23 @@
 All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.3] - 2026-12-15
+
+### Changed
+
+- Trigger: **Emit All Messages** is now an option under **Options**. Workflows saved with an
+  earlier version keep their setting, also while the option is not listed under Options. To
+  change it in such a workflow, add the option under Options; its value then applies.
+- Trigger: **Stream** and **Resolutions** are marked as required. Both keep their defaults.
+- Trigger: a candle stream needs at least one resolution. Until now an emptied **Resolutions**
+  field was sent as it was, and the broker answered with `MINUTE` candles. n8n now reports the
+  empty field as required, and the trigger does not start: enter `MINUTE` to keep what the
+  workflow did before.
+
+### Internal
+
+- `npm run scan` runs n8n's scanner on the local package; CI runs it, and publishing waits for it.
+
 ## [0.3.2] - 2026-12-13
 
 Follows the Capital.com Open API documentation changes of November and December 2026. No
