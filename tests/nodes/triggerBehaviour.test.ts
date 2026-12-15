@@ -151,6 +151,31 @@ it('does not emit control messages when Emit All Messages is off', async () => {
 	expect(emitted).toHaveLength(0);
 });
 
+it.each([
+	{ when: 'Options → Emit All Messages is on', extra: { options: { emitAllMessages: true } }, expected: 1 },
+	{
+		when: 'a workflow saved before 0.3.3 has the top-level value on',
+		extra: { emitAllMessages: true, options: {} },
+		expected: 1,
+	},
+	{
+		when: 'the top-level value is on and there is no options parameter',
+		extra: { emitAllMessages: true },
+		expected: 1,
+	},
+	{
+		when: 'Options switches an earlier top-level value off',
+		extra: { emitAllMessages: true, options: { emitAllMessages: false } },
+		expected: 0,
+	},
+])('control messages when $when', async ({ extra, expected }) => {
+	const { socket, emitted } = await startTrigger({ stream: 'prices', epics: 'GOLD', ...extra });
+	socket.fireOpen();
+	socket.fireMessage(JSON.stringify({ destination: 'ping', status: 'OK' }));
+
+	expect(emitted).toHaveLength(expected);
+});
+
 it('sends a ping on the ping interval', async () => {
 	jest.useFakeTimers();
 	try {
