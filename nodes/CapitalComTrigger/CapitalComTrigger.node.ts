@@ -117,7 +117,6 @@ export class CapitalComTrigger implements INodeType {
 		credentials: [{ name: 'capitalComApi', required: true }],
 		properties: [
 			{
-				// eslint-disable-next-line n8n-nodes-base/node-param-display-name-miscased
 				displayName:
 					'Unofficial community node — not affiliated with, endorsed by, or supported by Capital.com. Beta software; start with a demo account.',
 				name: 'unofficialNotice',
@@ -174,7 +173,8 @@ export class CapitalComTrigger implements INodeType {
 						name: 'emitAllMessages',
 						type: 'boolean',
 						default: false,
-						description: 'Whether to emit control messages (acks, ping replies) in addition to data',
+						description:
+							'Whether to emit control messages (acks, ping replies) in addition to data',
 					},
 				],
 			},

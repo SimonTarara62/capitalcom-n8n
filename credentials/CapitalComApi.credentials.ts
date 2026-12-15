@@ -11,12 +11,10 @@ export class CapitalComApi implements ICredentialType {
 
 	icon = { light: 'file:capitalcom.svg', dark: 'file:capitalcom.dark.svg' } as const;
 
-	// eslint-disable-next-line n8n-nodes-base/cred-class-field-documentation-url-miscased -- community package uses a full HTTPS URL, not the main-repo camelCase key form
 	documentationUrl = 'https://github.com/SimonTarara62/capitalcom-n8n';
 
 	properties: INodeProperties[] = [
 		{
-			// eslint-disable-next-line n8n-nodes-base/cred-class-field-name-unsuffixed
 			displayName:
 				'Unofficial — not affiliated with Capital.com. This API key can place real trades; use a demo account while testing.',
 			name: 'unofficialNotice',
