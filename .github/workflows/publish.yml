@@ -11,8 +11,9 @@ jobs:
     runs-on: ubuntu-latest
 
     permissions:
-      # The scanner is fetched at run time, so it runs without the right to mint the
-      # npm publishing token.
+      # The scanner is fetched from npm at run time, at its newest version on purpose.
+      # So it runs without the right to mint the npm publishing token, and writes no
+      # cache that the publish job restores.
       contents: read
 
     steps:
@@ -22,7 +23,6 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: '24'
-          cache: 'npm'
 
       - name: Install dependencies
         run: npm ci
