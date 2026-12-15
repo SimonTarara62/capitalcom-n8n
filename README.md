@@ -115,7 +115,9 @@ Streams live market data over WebSocket, emitting one execution per message:
 - **Candles** — OHLC updates for the given EPICs + resolutions
 
 Control messages (subscription acknowledgements, ping replies) are left out unless
-**Options → Emit All Messages** is on.
+**Options → Emit All Messages** is on. A workflow saved with a version before 0.3.3 keeps the
+setting it had then, also when the option is not listed under Options; add the option to
+change it.
 
 The connection authenticates, keeps itself alive with a ping every 60 seconds, and
 reconnects automatically on drops. When the server ends the session behind the connection

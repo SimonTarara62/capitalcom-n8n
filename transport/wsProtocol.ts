@@ -21,6 +21,13 @@ export function assertEpicCount(epics: string[]): void {
 	}
 }
 
+/** A candle stream names its resolutions; the field is required in the node. */
+export function assertResolutions(resolutions: string[]): void {
+	if (resolutions.length === 0) {
+		throw new Error('At least one resolution is required for a candle stream, for example MINUTE');
+	}
+}
+
 export function buildQuoteSubscribe(epics: string[], tokens: WsTokens, correlationId = '1') {
 	return {
 		destination: 'marketData.subscribe',

@@ -1,5 +1,6 @@
 import {
 	assertEpicCount,
+	assertResolutions,
 	buildOhlcSubscribe,
 	buildPing,
 	buildQuoteSubscribe,
@@ -57,6 +58,11 @@ it('assertEpicCount enforces 1..MAX_EPICS', () => {
 	expect(() => assertEpicCount([])).toThrow(/at least one epic/i);
 	expect(() => assertEpicCount(Array(MAX_EPICS + 1).fill('X'))).toThrow(/more than 40/i);
 	expect(() => assertEpicCount(['GOLD'])).not.toThrow();
+});
+
+it('assertResolutions wants at least one resolution for a candle stream', () => {
+	expect(() => assertResolutions([])).toThrow(/at least one resolution/i);
+	expect(() => assertResolutions(['MINUTE'])).not.toThrow();
 });
 
 it('parseStreamMessage returns null for non-JSON', () => {

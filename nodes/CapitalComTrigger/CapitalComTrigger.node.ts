@@ -11,6 +11,7 @@ import {
 import { WS_URL } from '../../transport';
 import {
 	assertEpicCount,
+	assertResolutions,
 	buildPing,
 	buildSubscribeForStream,
 	isSessionRevokedClose,
@@ -187,6 +188,9 @@ export class CapitalComTrigger implements INodeType {
 		assertEpicCount(epics);
 		const resolutions =
 			stream === 'candles' ? parseCsv(this.getNodeParameter('resolutions', 'MINUTE') as string) : [];
+		// n8n refuses to run a workflow whose required field is empty, so fail here, once
+		// and with a reason, rather than on every message the stream would deliver.
+		if (stream === 'candles') assertResolutions(resolutions);
 		const options = this.getNodeParameter('options', {}) as { emitAllMessages?: boolean };
 		const emitAll =
 			options.emitAllMessages ?? (this.getNodeParameter('emitAllMessages', false) as boolean);

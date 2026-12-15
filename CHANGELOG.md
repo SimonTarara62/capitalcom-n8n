@@ -8,10 +8,13 @@ All notable changes to this project are documented here. The format is based on
 ### Changed
 
 - Trigger: **Emit All Messages** is now an option under **Options**. Workflows saved with an
-  earlier version keep their setting. To change it in such a workflow, add the option under
-  Options; its value then applies.
-- Trigger: **Stream** and **Resolutions** are marked as required. Both keep their defaults. A
-  candle stream whose Resolutions field was emptied is now reported by n8n as incomplete.
+  earlier version keep their setting, also while the option is not listed under Options. To
+  change it in such a workflow, add the option under Options; its value then applies.
+- Trigger: **Stream** and **Resolutions** are marked as required. Both keep their defaults.
+- Trigger: a candle stream needs at least one resolution. Until now an emptied **Resolutions**
+  field was sent as it was, and the broker answered with `MINUTE` candles. n8n now reports the
+  empty field as required, and the trigger does not start: enter `MINUTE` to keep what the
+  workflow did before.
 
 ### Internal
 

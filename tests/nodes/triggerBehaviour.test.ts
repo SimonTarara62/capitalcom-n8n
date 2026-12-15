@@ -180,6 +180,34 @@ it.each([
 	expect(emitted).toHaveLength(expected);
 });
 
+it.each(['', ' , '])(
+	'does not start a candle stream whose Resolutions field is %j',
+	async (resolutions) => {
+		await expect(startTrigger({ stream: 'candles', epics: 'GOLD', resolutions })).rejects.toThrow(
+			/at least one resolution/i,
+		);
+		expect(FakeSocket.instances).toHaveLength(0);
+	},
+);
+
+it('starts a price stream whatever the hidden Resolutions field holds', async () => {
+	const { socket } = await startTrigger({ stream: 'prices', epics: 'GOLD', resolutions: '' });
+	socket.fireOpen();
+
+	expect(JSON.parse(socket.sent[0]).destination).toBe('marketData.subscribe');
+});
+
+it('subscribes a candle stream with the resolutions given', async () => {
+	const { socket } = await startTrigger({
+		stream: 'candles',
+		epics: 'GOLD',
+		resolutions: 'MINUTE, HOUR',
+	});
+	socket.fireOpen();
+
+	expect(JSON.parse(socket.sent[0]).payload.resolutions).toEqual(['MINUTE', 'HOUR']);
+});
+
 it('sends a ping on the ping interval', async () => {
 	jest.useFakeTimers();
 	try {

@@ -122,3 +122,27 @@ it('lets n8n report an emptied Resolutions field on a candle stream only', () =>
 	);
 	expect(resolve({ stream: 'prices', epics: 'GOLD', resolutions: '' }).issues).toBeNull();
 });
+
+it('saves an option that is switched off, so it can override an earlier top-level value', () => {
+	const description = new CapitalComTrigger().description;
+	const saved = { epics: 'GOLD', emitAllMessages: true, options: { emitAllMessages: false } };
+	const node = {
+		id: '1',
+		name: 'Trigger',
+		type: 'capitalComTrigger',
+		typeVersion: 1,
+		position: [0, 0],
+		parameters: saved,
+	} as INode;
+
+	// returnDefaults = false: what n8n writes into the workflow when it is saved.
+	expect(
+		NodeHelpers.getNodeParameters(description.properties, saved, false, false, node, description),
+	).toEqual(saved);
+});
+
+it('resolves a candle stream saved at the default resolution to MINUTE, without an issue', () => {
+	const { parameters, issues } = resolve({ stream: 'candles', epics: 'GOLD' });
+	expect(parameters.resolutions).toBe('MINUTE');
+	expect(issues).toBeNull();
+});
