@@ -152,7 +152,11 @@ it('does not emit control messages when Emit All Messages is off', async () => {
 });
 
 it.each([
-	{ when: 'Options → Emit All Messages is on', extra: { options: { emitAllMessages: true } }, expected: 1 },
+	{
+		when: 'Options → Emit All Messages is on',
+		extra: { options: { emitAllMessages: true } },
+		expected: 1,
+	},
 	{
 		when: 'a workflow saved before 0.3.3 has the top-level value on',
 		extra: { emitAllMessages: true, options: {} },

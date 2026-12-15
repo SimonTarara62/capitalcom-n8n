@@ -75,7 +75,15 @@ it('keeps the earlier top-level Emit All Messages as one hidden field', () => {
 });
 
 it('has no optional input at the top level (n8n rule non-required-fields-in-collection)', () => {
-	const noInput = ['collection', 'fixedCollection', 'notice', 'callout', 'hidden', 'curlImport', 'credentials'];
+	const noInput = [
+		'collection',
+		'fixedCollection',
+		'notice',
+		'callout',
+		'hidden',
+		'curlImport',
+		'credentials',
+	];
 	const optional = properties()
 		.filter((p) => p.required !== true && !noInput.includes(p.type))
 		.map((p) => p.name);
@@ -107,8 +115,10 @@ it('reports no issue for a workflow saved with defaults only', () => {
 });
 
 it('lets n8n report an emptied Resolutions field on a candle stream only', () => {
-	expect(resolve({ stream: 'candles', epics: 'GOLD', resolutions: '' }).issues?.parameters).toEqual({
-		resolutions: ['Parameter "Resolutions" is required.'],
-	});
+	expect(resolve({ stream: 'candles', epics: 'GOLD', resolutions: '' }).issues?.parameters).toEqual(
+		{
+			resolutions: ['Parameter "Resolutions" is required.'],
+		},
+	);
 	expect(resolve({ stream: 'prices', epics: 'GOLD', resolutions: '' }).issues).toBeNull();
 });
