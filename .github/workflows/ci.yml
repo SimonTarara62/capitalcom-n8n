@@ -25,7 +25,7 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     # The scanner is fetched from npm at run time, at its newest version on purpose.
-    # So this job gets a read-only token and writes no cache that another job restores.
+    # So this job gets a read-only token and does not use the Actions cache.
     permissions:
       contents: read
     steps:

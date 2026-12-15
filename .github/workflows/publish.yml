@@ -12,8 +12,9 @@ jobs:
 
     permissions:
       # The scanner is fetched from npm at run time, at its newest version on purpose.
-      # So it runs without the right to mint the npm publishing token, and writes no
-      # cache that the publish job restores.
+      # So it runs without the right to mint the npm publishing token. Neither job of
+      # this workflow uses the Actions cache: `publish` restores nothing a job could
+      # have written.
       contents: read
 
     steps:
@@ -49,7 +50,6 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: '24'
-          cache: 'npm'
 
       - name: Install dependencies
         run: npm ci

@@ -26,9 +26,10 @@ npm run build     # tsc + icon copy, via @n8n/node-cli
 npx tsc --noEmit  # full type-check
 npm run lint      # eslint, in n8n Cloud strict mode
 npm test          # unit tests (offline, no credentials needed)
+npm run scan      # n8n's scanner on the local package: no finding, no warning (needs network)
 ```
 
-All four must pass. `npm test` is fully offline — it uses injected fakes, so no
+All five must pass. `npm test` is fully offline — it uses injected fakes, so no
 Capital.com account is needed.
 
 ## Optional: live integration tests (demo only)
