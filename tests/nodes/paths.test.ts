@@ -138,3 +138,57 @@ describe('itemPath: a value that is not one path segment', () => {
 		expect(MAX_IDENTIFIER_LENGTH).toBe(1000);
 	});
 });
+
+describe('itemPath: an accepted value stays one segment when the address is parsed', () => {
+	// The characters that have a meaning in an address or look like one, plus a few plain ones.
+	const ALPHABET = [
+		'.', '/', '\\', '%', '2', 'e', 'E', 'f', 'F', ' ', '\t', '\n', '?', '#', ';', ':', '@', '&',
+		'=', '+', 'a', 'Z', '_', '-', '~', 'ä', '\u00a0', '\u200b', '\u3002', '\uff0e', '\uff0f',
+	];
+
+	/** Every value of one or two characters, then longer ones from a fixed pseudo-random row. */
+	function samples(): string[] {
+		const out: string[] = [];
+		for (const a of ALPHABET) {
+			out.push(a);
+			for (const b of ALPHABET) out.push(a + b);
+		}
+		let seed = 1;
+		const next = () => {
+			seed = (seed * 1103515245 + 12345) % 2147483648;
+			return seed;
+		};
+		for (let n = 0; n < 5000; n++) {
+			let value = '';
+			const length = 3 + (next() % 5);
+			for (let k = 0; k < length; k++) value += ALPHABET[next() % ALPHABET.length];
+			out.push(value);
+		}
+		return out;
+	}
+
+	it('for every sample: refused, or sent as exactly the segments that were given', () => {
+		let accepted = 0;
+		let refused = 0;
+		for (const value of samples()) {
+			if (identifierProblem(value) !== undefined) {
+				refused += 1;
+				expect(() => itemPath(node, '/watchlists', ['Watchlist', value])).toThrow(NOTHING_SENT);
+				continue;
+			}
+			accepted += 1;
+			const path = itemPath(node, '/watchlists', ['Watchlist', value], ['EPIC', value]);
+			const parsed = new URL(`https://broker.invalid/api/v1${path}`);
+			const segments = parsed.pathname.split('/');
+			expect(parsed.pathname).toBe(`/api/v1${path}`);
+			expect(parsed.search).toBe('');
+			expect(parsed.hash).toBe('');
+			expect(segments).toHaveLength(6);
+			expect(segments.slice(0, 4)).toEqual(['', 'api', 'v1', 'watchlists']);
+			expect(decodeURIComponent(segments[4])).toBe(value);
+			expect(decodeURIComponent(segments[5])).toBe(value);
+		}
+		expect(accepted).toBeGreaterThan(500);
+		expect(refused).toBeGreaterThan(500);
+	});
+});
