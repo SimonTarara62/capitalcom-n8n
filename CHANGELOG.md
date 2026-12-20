@@ -3,6 +3,51 @@
 All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.4] - 2026-12-20
+
+### Fixed
+
+- **Trigger: the connection stays open on n8n 2.34.0 and later.** n8n supplies the
+  `n8n-workflow` package to a community node. Since `n8n-workflow` 2.34.0 that package no
+  longer has the wait the trigger used for its ping and for the pause before a reconnect.
+  On such an n8n, versions 0.3.0 to 0.3.3 connected and delivered messages, but sent no ping
+  and did not reconnect once the connection was closed, and they reported no error. The
+  server closes a connection after 5 minutes without a message and ends the session behind
+  it after 10 minutes without activity. After such a close the trigger stayed silent until
+  the workflow was deactivated and activated again. The trigger now waits with `sleep`,
+  which every checked release of `n8n-workflow` exports, from 1.120.38 to 3.7.2. If you use
+  the trigger on n8n 2.34.0 or later, update to this version.
+
+### Changed
+
+- **Identifiers are checked before a request is sent.** An EPIC, deal ID, working order ID,
+  watchlist, deal reference, market ID or navigation node ID that becomes part of a request
+  address has to be one plain identifier. The node refuses a value that is missing, empty or
+  only white space, is `.` or `..`, contains a slash, a backslash, a percent sign, a line
+  break or another invisible character, is longer than 1000 characters, or is neither text
+  nor a number. The message names the field and says that nothing was sent for this item,
+  for example `Deal ID must not be empty. Nothing was sent to the broker for this item.`
+  Every other value is sent exactly as before. What changes for existing workflows:
+  - Such a value was sent before and is now refused by the node, with the index of the item.
+    Items before it in the same run have been sent as usual.
+  - A list with one entry or a boolean from an expression was turned into text before. It is
+    now refused ("must be text"). A number is still accepted.
+  - Open Position and Create Order with **Wait for Confirmation**: if the deal reference in
+    the broker's answer cannot be part of an address, the result of the order is kept and
+    the confirmation is `UNKNOWN`, with the note to check positions and orders before
+    sending again.
+- Trigger: on an n8n that does not supply the wait it needs, the trigger now refuses to start
+  and says so, instead of going silent later. If the wait fails while the trigger runs, the
+  trigger writes an error to the log.
+
+### Internal
+
+- The unit tests run against two copies of `n8n-workflow`: the one the package is built with
+  and the newest one in the lock file. A test lists what the built node reads from
+  `n8n-workflow` and fails when a copy does not have it.
+- Development dependencies updated; this closes 34 Dependabot alerts, all of them in
+  development dependencies. The package still has no runtime dependencies.
+
 ## [0.3.3] - 2026-12-15
 
 ### Changed

@@ -1,11 +1,12 @@
 import {
-	sleepWithAbort,
+	sleep,
 	type IDataObject,
 	type INodeType,
 	type INodeTypeDescription,
 	type ITriggerFunctions,
 	type ITriggerResponse,
 	NodeConnectionTypes,
+	NodeOperationError,
 } from 'n8n-workflow';
 
 import { WS_URL } from '../../transport';
@@ -36,28 +37,31 @@ function parseCsv(raw: string): string[] {
 		.filter(Boolean);
 }
 
+// The longest single wait. After an abort nothing is left waiting for longer than this.
+const WAIT_SLICE_MS = 1000;
+
 /**
- * sleepWithAbort attaches an 'abort' listener to the signal it is handed and never
- * removes it when the timer resolves normally, so a long-lived signal collects one
- * dead listener per sleep (a ping every minute, for the life of a connection).
- * Giving it a throwaway controller per call keeps those listeners on a signal that
- * is garbage straight after, and the single listener we own is always detached.
+ * Waits `ms` in slices of at most a second and looks at `signal` between them.
+ *
+ * n8n allows a community node no timer of its own, and `sleep` is the wait `n8n-workflow`
+ * keeps for community nodes: every release checked exports it, from 1.120.38 to 3.7.2.
+ * With one argument it cannot be cancelled, so a single long `sleep` would stay behind for
+ * up to a minute after the trigger is stopped. A slice stays behind for a second at most,
+ * and the signal needs no listener. Until 0.3.3 this used `sleepWithAbort`, which
+ * `n8n-workflow` has not exported since 2.34.0: on such an n8n the trigger neither pinged
+ * nor reconnected.
  *
  * Resolves true when the full delay elapsed, false when `signal` aborted first.
  */
-async function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<boolean> {
-	if (signal.aborted) return false;
-	const timer = new AbortController();
-	const onAbort = (): void => timer.abort();
-	signal.addEventListener('abort', onAbort, { once: true });
-	try {
-		await sleepWithAbort(ms, timer.signal);
-		return !signal.aborted;
-	} catch {
-		return false; // aborted while sleeping
-	} finally {
-		signal.removeEventListener('abort', onAbort);
+export async function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<boolean> {
+	let left = ms;
+	while (left > 0) {
+		if (signal.aborted) return false;
+		const slice = Math.min(left, WAIT_SLICE_MS);
+		await sleep(slice);
+		left -= slice;
 	}
+	return !signal.aborted;
 }
 
 /**
@@ -183,6 +187,20 @@ export class CapitalComTrigger implements INodeType {
 	};
 
 	async trigger(this: ITriggerFunctions): Promise<ITriggerResponse> {
+		// n8n supplies `n8n-workflow`, and a release of it can come without an export. Without
+		// this wait the trigger would connect and then neither ping nor reconnect, so it says
+		// so now, when the workflow is activated.
+		if (typeof sleep !== 'function') {
+			throw new NodeOperationError(
+				this.getNode(),
+				'This n8n does not provide the wait the trigger needs to keep its connection open. The trigger did not start.',
+				{
+					description:
+						'This needs a newer version of this node. Please report it with your n8n version.',
+				},
+			);
+		}
+
 		const stream = this.getNodeParameter('stream') as StreamKind;
 		const epics = parseCsv(this.getNodeParameter('epics') as string);
 		assertEpicCount(epics);
@@ -212,6 +230,18 @@ export class CapitalComTrigger implements INodeType {
 		// of reusing it — but only while the cache still holds that very session, so that
 		// attempts after a failed one do not each spend a login.
 		let revokedCst: string | undefined;
+
+		// The ping loop and the pause before a reconnect are started without being awaited.
+		// If their wait fails, that is neither left as an unhandled rejection in n8n's
+		// process nor taken for an abort: it is written to the log, and that loop ends.
+		// After a failed ping wait the connection is still open, and a later close starts a
+		// reconnect of its own, so the message claims no more than the one step.
+		const reportFailedWait = (error: unknown): void => {
+			const reason = error instanceof Error ? error.message : String(error);
+			this.logger.error(
+				`Capital.com Trigger: a wait failed (${reason}), so the ping or reconnect it was for will not happen`,
+			);
+		};
 
 		/** Drop the current connection: detach its listeners, stop its ping loop, close its socket. */
 		const supersede = (): void => {
@@ -246,7 +276,7 @@ export class CapitalComTrigger implements INodeType {
 			if (!(await sleepUnlessAborted(delay, lifetime.signal))) return;
 			await connect().catch((error) => {
 				this.logger.warn(`Capital.com Trigger reconnect failed: ${(error as Error).message}`);
-				void scheduleReconnect();
+				void scheduleReconnect().catch(reportFailedWait);
 			});
 		};
 
@@ -295,7 +325,7 @@ export class CapitalComTrigger implements INodeType {
 					if (socket !== ws) return; // stale socket from a superseded connect()
 					if (proven) attempts = 0; // reset backoff after a successful connection
 					ws.send(JSON.stringify(buildSubscribeForStream(stream, epics, resolutions, tokens)));
-					void pingLoop(ws, tokens, conn.signal);
+					void pingLoop(ws, tokens, conn.signal).catch(reportFailedWait);
 				},
 				{ signal: conn.signal },
 			);
@@ -339,7 +369,7 @@ export class CapitalComTrigger implements INodeType {
 					socket = undefined;
 					connection = undefined;
 					conn.abort(); // stops this connection's ping loop and detaches its listeners
-					if (!lifetime.signal.aborted) void scheduleReconnect();
+					if (!lifetime.signal.aborted) void scheduleReconnect().catch(reportFailedWait);
 				},
 				{ signal: conn.signal },
 			);

@@ -32,6 +32,11 @@ npm run scan      # n8n's scanner on the local package: no finding, no warning (
 All five must pass. `npm test` is fully offline — it uses injected fakes, so no
 Capital.com account is needed.
 
+`npm test` runs the suite twice: against the `n8n-workflow` the package is built with and
+against the newest copy in the lock file. n8n supplies its own copy at run time, and a newer
+one can lack an export an older one has. To run against any other copy, set
+`N8N_WORKFLOW_DIR` to its directory.
+
 ## Optional: live integration tests (demo only)
 
 There's an opt-in suite that exercises the real Capital.com **demo** API:

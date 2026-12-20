@@ -1,4 +1,4 @@
-import { sleepWithAbort } from 'n8n-workflow';
+import { sleepUnlessAborted } from '../../nodes/CapitalComTrigger/CapitalComTrigger.node';
 import { WS_URL } from '../../transport';
 import { buildQuoteSubscribe, selectEmit, type WsTokens } from '../../transport/wsProtocol';
 import { describeIfCreds, makeDemoClient } from './harness';
@@ -35,15 +35,14 @@ describeIfCreds('integration: live price stream', () => {
 
 		try {
 			const message = await new Promise<unknown>((resolve, reject) => {
-				void sleepWithAbort(20_000, settled.signal).then(
-					() =>
+				void sleepUnlessAborted(20_000, settled.signal).then((elapsed) => {
+					// Not elapsed: cancelled because the socket settled first.
+					if (elapsed) {
 						reject(
 							new Error('No quote within 20s — the market may be closed; run during market hours'),
-						),
-					() => {
-						/* cancelled because the socket settled first */
-					},
-				);
+						);
+					}
+				});
 
 				ws.addEventListener('open', () =>
 					ws.send(JSON.stringify(buildQuoteSubscribe([epic], tokens))),

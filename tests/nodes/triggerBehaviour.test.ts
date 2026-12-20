@@ -343,6 +343,61 @@ it('pings every 60 seconds, well inside the 5 minutes of silence the server allo
 	}
 });
 
+it('leaves nothing waiting a second after closeFunction, while the next ping was pending', async () => {
+	jest.useFakeTimers();
+	try {
+		const { response, socket } = await startTrigger();
+		socket.fireOpen();
+		// 1 ms after a slice of the wait began: the longest a stop has to wait.
+		await jest.advanceTimersByTimeAsync(10_001);
+		expect(jest.getTimerCount()).toBeGreaterThan(0); // the wait for the next ping
+
+		await response.closeFunction!();
+		await jest.advanceTimersByTimeAsync(999);
+
+		expect(jest.getTimerCount()).toBe(0);
+	} finally {
+		jest.useRealTimers();
+	}
+});
+
+it('leaves nothing waiting a second after closeFunction, while a reconnect was pending', async () => {
+	jest.useFakeTimers();
+	try {
+		const { response, socket } = await startTrigger();
+		socket.fireOpen();
+		socket.close(); // the broker drops us: the pause before the reconnect starts
+		await jest.advanceTimersByTimeAsync(1);
+		expect(jest.getTimerCount()).toBeGreaterThan(0);
+
+		await response.closeFunction!();
+		await jest.advanceTimersByTimeAsync(999);
+
+		expect(jest.getTimerCount()).toBe(0);
+		expect(FakeSocket.instances).toHaveLength(1);
+	} finally {
+		jest.useRealTimers();
+	}
+});
+
+it('leaves no ping wait of a dropped connection behind after a second', async () => {
+	jest.useFakeTimers();
+	try {
+		const { socket } = await startTrigger();
+		socket.fireOpen();
+		await jest.advanceTimersByTimeAsync(10_001);
+
+		socket.close(); // the broker drops us
+		await jest.advanceTimersByTimeAsync(999);
+
+		// Only the pause before the reconnect is still running, not the dropped connection's ping.
+		expect(jest.getTimerCount()).toBe(1);
+		expect(FakeSocket.instances).toHaveLength(1);
+	} finally {
+		jest.useRealTimers();
+	}
+});
+
 describe('session revoked', () => {
 	/** Calls that name the revoked session (CST1) as the one to replace. */
 	const forcedLogins = () =>
