@@ -1,11 +1,12 @@
 import {
-	sleepWithAbort,
+	sleep,
 	type IDataObject,
 	type INodeType,
 	type INodeTypeDescription,
 	type ITriggerFunctions,
 	type ITriggerResponse,
 	NodeConnectionTypes,
+	NodeOperationError,
 } from 'n8n-workflow';
 
 import { WS_URL } from '../../transport';
@@ -36,28 +37,30 @@ function parseCsv(raw: string): string[] {
 		.filter(Boolean);
 }
 
+// The longest single wait. After an abort nothing is left waiting for longer than this.
+const WAIT_SLICE_MS = 1000;
+
 /**
- * sleepWithAbort attaches an 'abort' listener to the signal it is handed and never
- * removes it when the timer resolves normally, so a long-lived signal collects one
- * dead listener per sleep (a ping every minute, for the life of a connection).
- * Giving it a throwaway controller per call keeps those listeners on a signal that
- * is garbage straight after, and the single listener we own is always detached.
+ * Waits `ms` in slices of at most a second and looks at `signal` between them.
+ *
+ * n8n allows a community node no timer of its own, and `sleep` is the one wait that every
+ * n8n supplies. It cannot be cancelled, so a single long `sleep` would stay behind for up
+ * to a minute after the trigger is stopped. A slice stays behind for a second at most, and
+ * the signal needs no listener. Until 0.3.3 this used `sleepWithAbort`, which
+ * `n8n-workflow` has not exported since 2.34.0: on such an n8n the trigger neither pinged
+ * nor reconnected.
  *
  * Resolves true when the full delay elapsed, false when `signal` aborted first.
  */
-async function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<boolean> {
-	if (signal.aborted) return false;
-	const timer = new AbortController();
-	const onAbort = (): void => timer.abort();
-	signal.addEventListener('abort', onAbort, { once: true });
-	try {
-		await sleepWithAbort(ms, timer.signal);
-		return !signal.aborted;
-	} catch {
-		return false; // aborted while sleeping
-	} finally {
-		signal.removeEventListener('abort', onAbort);
+export async function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<boolean> {
+	let left = ms;
+	while (left > 0) {
+		if (signal.aborted) return false;
+		const slice = Math.min(left, WAIT_SLICE_MS);
+		await sleep(slice);
+		left -= slice;
 	}
+	return !signal.aborted;
 }
 
 /**
@@ -183,6 +186,20 @@ export class CapitalComTrigger implements INodeType {
 	};
 
 	async trigger(this: ITriggerFunctions): Promise<ITriggerResponse> {
+		// n8n supplies `n8n-workflow`, and a release of it can come without an export. Without
+		// this wait the trigger would connect and then neither ping nor reconnect, so it says
+		// so now, when the workflow is activated.
+		if (typeof sleep !== 'function') {
+			throw new NodeOperationError(
+				this.getNode(),
+				'This n8n does not provide the wait the trigger needs to keep its connection open. The trigger did not start.',
+				{
+					description:
+						'This needs a newer version of this node. Please report it with your n8n version.',
+				},
+			);
+		}
+
 		const stream = this.getNodeParameter('stream') as StreamKind;
 		const epics = parseCsv(this.getNodeParameter('epics') as string);
 		assertEpicCount(epics);
