@@ -1,5 +1,6 @@
 import { NodeOperationError, type IExecuteFunctions, type INodeProperties } from 'n8n-workflow';
 import type { CapitalClientLike } from './session';
+import { itemPath } from '../paths';
 
 export const watchlistOperations: INodeProperties = {
 	displayName: 'Operation',
@@ -71,7 +72,7 @@ export async function executeWatchlist(
 			return client.request('GET', '/watchlists');
 		case 'get': {
 			const id = ctx.getNodeParameter('watchlistId', i, '', { extractValue: true }) as string;
-			return client.request('GET', `/watchlists/${encodeURIComponent(id)}`);
+			return client.request('GET', itemPath(ctx, i, '/watchlists', ['Watchlist', id]));
 		}
 		case 'create': {
 			const name = ctx.getNodeParameter('name', i) as string;
@@ -80,20 +81,22 @@ export async function executeWatchlist(
 		case 'addMarket': {
 			const id = ctx.getNodeParameter('watchlistId', i, '', { extractValue: true }) as string;
 			const epic = ctx.getNodeParameter('epic', i) as string;
-			return client.request('PUT', `/watchlists/${encodeURIComponent(id)}`, { body: { epic } });
+			return client.request('PUT', itemPath(ctx, i, '/watchlists', ['Watchlist', id]), {
+				body: { epic },
+			});
 		}
 		case 'removeMarket': {
 			const id = ctx.getNodeParameter('watchlistId', i, '', { extractValue: true }) as string;
 			const epic = ctx.getNodeParameter('epic', i) as string;
 			await client.request(
 				'DELETE',
-				`/watchlists/${encodeURIComponent(id)}/${encodeURIComponent(epic)}`,
+				itemPath(ctx, i, '/watchlists', ['Watchlist', id], ['EPIC', epic]),
 			);
 			return { deleted: true };
 		}
 		case 'delete': {
 			const id = ctx.getNodeParameter('watchlistId', i, '', { extractValue: true }) as string;
-			await client.request('DELETE', `/watchlists/${encodeURIComponent(id)}`);
+			await client.request('DELETE', itemPath(ctx, i, '/watchlists', ['Watchlist', id]));
 			return { deleted: true };
 		}
 		default:

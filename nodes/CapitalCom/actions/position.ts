@@ -5,6 +5,7 @@ import {
 	type INodeProperties,
 } from 'n8n-workflow';
 import type { CapitalClientLike } from './session';
+import { itemPath } from '../paths';
 import { enforceSafety, readSafety, safetyFields } from '../safety';
 import { simplifyPosition } from '../simplify';
 import { buildStopsLimits, buildTradeBody } from '../tradeBody';
@@ -149,7 +150,7 @@ export async function executePosition(
 		}
 		case 'get': {
 			const dealId = ctx.getNodeParameter('dealId', i) as string;
-			return client.request('GET', `/positions/${encodeURIComponent(dealId)}`);
+			return client.request('GET', itemPath(ctx, i, '/positions', ['Deal ID', dealId]));
 		}
 		case 'preview': {
 			const body = buildTradeBody(ctx, i, { includeOrderFields: false });
@@ -172,13 +173,13 @@ export async function executePosition(
 				(ctx.getNodeParameter('waitForConfirmation', i, false) as boolean) &&
 				typeof result.dealReference === 'string'
 			) {
-				result.confirmation = await confirmationAfterSend(client, result.dealReference);
+				result.confirmation = await confirmationAfterSend(client, ctx, i, result.dealReference);
 			}
 			return result;
 		}
 		case 'amend': {
 			const dealId = ctx.getNodeParameter('dealId', i) as string;
-			return client.request('PUT', `/positions/${encodeURIComponent(dealId)}`, {
+			return client.request('PUT', itemPath(ctx, i, '/positions', ['Deal ID', dealId]), {
 				body: buildStopsLimits(ctx, i),
 			});
 		}
@@ -186,7 +187,7 @@ export async function executePosition(
 			const dealId = ctx.getNodeParameter('dealId', i) as string;
 			const body = (await client.request(
 				'DELETE',
-				`/positions/${encodeURIComponent(dealId)}`,
+				itemPath(ctx, i, '/positions', ['Deal ID', dealId]),
 			)) as IDataObject;
 			return { ...body, deleted: true };
 		}
