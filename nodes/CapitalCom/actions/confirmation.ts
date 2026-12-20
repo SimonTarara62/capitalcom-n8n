@@ -6,6 +6,7 @@ import {
 	type INodeProperties,
 } from 'n8n-workflow';
 import type { CapitalClientLike } from './session';
+import { identifierProblem, itemPath } from '../paths';
 
 export const confirmationOperations: INodeProperties = {
 	displayName: 'Operation',
@@ -51,6 +52,8 @@ export interface WaitOptions {
 /** Poll GET /confirms/{ref} until the broker accepts/rejects, or the timeout elapses. */
 export async function waitForConfirmation(
 	client: CapitalClientLike,
+	ctx: Pick<IExecuteFunctions, 'getNode'>,
+	i: number,
 	dealReference: string,
 	opts: WaitOptions = {},
 ): Promise<IDataObject> {
@@ -63,7 +66,7 @@ export async function waitForConfirmation(
 	for (;;) {
 		const data = (await client.request(
 			'GET',
-			`/confirms/${encodeURIComponent(dealReference)}`,
+			itemPath(ctx, i, '/confirms', ['Deal Reference', dealReference]),
 		)) as IDataObject;
 		const dealStatus = data.dealStatus as string | undefined;
 		if (dealStatus === 'ACCEPTED' || dealStatus === 'REJECTED') {
@@ -80,14 +83,25 @@ export async function waitForConfirmation(
  * The confirmation for a request that the broker has already accepted for processing.
  * A failure here (a rate limit, a dropped connection) says nothing about the request
  * itself, so it must not replace the result: the reader would repeat the order. The
- * result keeps its deal reference and the confirmation says what is not known.
+ * result keeps its deal reference and the confirmation says what is not known. The same
+ * holds for a deal reference that cannot be part of a request path.
  */
 export async function confirmationAfterSend(
 	client: CapitalClientLike,
+	ctx: Pick<IExecuteFunctions, 'getNode'>,
+	i: number,
 	dealReference: string,
 ): Promise<IDataObject> {
+	if (identifierProblem(dealReference)) {
+		return {
+			status: 'UNKNOWN',
+			message:
+				"The request was sent, but its confirmation was not read: the deal reference in the broker's answer cannot be used in a request address. " +
+				'The request may already have been processed: check your positions and orders before sending it again.',
+		};
+	}
 	try {
-		return await waitForConfirmation(client, dealReference);
+		return await waitForConfirmation(client, ctx, i, dealReference);
 	} catch (error) {
 		const reason = error instanceof Error && error.message ? error.message : String(error);
 		return {
@@ -108,10 +122,13 @@ export async function executeConfirmation(
 	const dealReference = ctx.getNodeParameter('dealReference', i) as string;
 	switch (operation) {
 		case 'get':
-			return client.request('GET', `/confirms/${encodeURIComponent(dealReference)}`);
+			return client.request(
+				'GET',
+				itemPath(ctx, i, '/confirms', ['Deal Reference', dealReference]),
+			);
 		case 'waitFor': {
 			const timeoutMs = (ctx.getNodeParameter('timeout', i, 15) as number) * 1000;
-			return waitForConfirmation(client, dealReference, { timeoutMs });
+			return waitForConfirmation(client, ctx, i, dealReference, { timeoutMs });
 		}
 		default:
 			throw new NodeOperationError(
