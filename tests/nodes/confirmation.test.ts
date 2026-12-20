@@ -5,7 +5,7 @@ import {
 import { fakeExecute } from './helpers';
 import type { CapitalClientLike } from '../../nodes/CapitalCom/actions/session';
 
-const node = fakeExecute({ params: {} }).getNode();
+const ctx = fakeExecute({ params: {} });
 
 /** Client that returns queued responses for the same path, in order. */
 class QueuedClient {
@@ -27,7 +27,7 @@ it('waitForConfirmation polls until ACCEPTED and normalizes status', async () =>
 		{ dealStatus: 'PENDING' },
 		{ dealStatus: 'ACCEPTED', dealId: 'D1' },
 	]);
-	const out = await waitForConfirmation(client as unknown as CapitalClientLike, node, 'REF1', {
+	const out = await waitForConfirmation(client as unknown as CapitalClientLike, ctx, 0, 'REF1', {
 		intervalMs: 1,
 		timeoutMs: 10_000,
 		sleep: noSleep,
@@ -39,7 +39,7 @@ it('waitForConfirmation polls until ACCEPTED and normalizes status', async () =>
 
 it('waitForConfirmation returns TIMEOUT when the deadline passes', async () => {
 	const client = new QueuedClient([{ dealStatus: 'PENDING' }]);
-	const out = (await waitForConfirmation(client as unknown as CapitalClientLike, node, 'REF1', {
+	const out = (await waitForConfirmation(client as unknown as CapitalClientLike, ctx, 0, 'REF1', {
 		timeoutMs: 0,
 		sleep: noSleep,
 		now: () => 0,

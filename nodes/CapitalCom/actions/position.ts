@@ -150,7 +150,7 @@ export async function executePosition(
 		}
 		case 'get': {
 			const dealId = ctx.getNodeParameter('dealId', i) as string;
-			return client.request('GET', itemPath(ctx.getNode(), '/positions', ['Deal ID', dealId]));
+			return client.request('GET', itemPath(ctx, i, '/positions', ['Deal ID', dealId]));
 		}
 		case 'preview': {
 			const body = buildTradeBody(ctx, i, { includeOrderFields: false });
@@ -173,17 +173,13 @@ export async function executePosition(
 				(ctx.getNodeParameter('waitForConfirmation', i, false) as boolean) &&
 				typeof result.dealReference === 'string'
 			) {
-				result.confirmation = await confirmationAfterSend(
-					client,
-					ctx.getNode(),
-					result.dealReference,
-				);
+				result.confirmation = await confirmationAfterSend(client, ctx, i, result.dealReference);
 			}
 			return result;
 		}
 		case 'amend': {
 			const dealId = ctx.getNodeParameter('dealId', i) as string;
-			return client.request('PUT', itemPath(ctx.getNode(), '/positions', ['Deal ID', dealId]), {
+			return client.request('PUT', itemPath(ctx, i, '/positions', ['Deal ID', dealId]), {
 				body: buildStopsLimits(ctx, i),
 			});
 		}
@@ -191,7 +187,7 @@ export async function executePosition(
 			const dealId = ctx.getNodeParameter('dealId', i) as string;
 			const body = (await client.request(
 				'DELETE',
-				itemPath(ctx.getNode(), '/positions', ['Deal ID', dealId]),
+				itemPath(ctx, i, '/positions', ['Deal ID', dealId]),
 			)) as IDataObject;
 			return { ...body, deleted: true };
 		}

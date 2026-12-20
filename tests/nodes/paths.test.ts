@@ -1,21 +1,18 @@
-import { NodeOperationError, type INode } from 'n8n-workflow';
-import {
-	MAX_IDENTIFIER_LENGTH,
-	identifierProblem,
-	itemPath,
-} from '../../nodes/CapitalCom/paths';
+import { NodeOperationError, type IExecuteFunctions, type INode } from 'n8n-workflow';
+import { MAX_IDENTIFIER_LENGTH, identifierProblem, itemPath } from '../../nodes/CapitalCom/paths';
 
 const node = { name: 'Capital.com (Unofficial)' } as unknown as INode;
+const ctx = { getNode: () => node } as unknown as IExecuteFunctions;
 
-const NOTHING_SENT = 'Nothing was sent to the broker.';
+const NOTHING_SENT = 'Nothing was sent to the broker for this item.';
 
 describe('itemPath: a value that is one path segment', () => {
 	it('joins the collection and the identifier', () => {
-		expect(itemPath(node, '/positions', ['Deal ID', 'D1'])).toBe('/positions/D1');
+		expect(itemPath(ctx, 0, '/positions', ['Deal ID', 'D1'])).toBe('/positions/D1');
 	});
 
 	it('joins several identifiers in the order given', () => {
-		expect(itemPath(node, '/watchlists', ['Watchlist', 'w1'], ['EPIC', 'GOLD'])).toBe(
+		expect(itemPath(ctx, 0, '/watchlists', ['Watchlist', 'w1'], ['EPIC', 'GOLD'])).toBe(
 			'/watchlists/w1/GOLD',
 		);
 	});
@@ -37,17 +34,19 @@ describe('itemPath: a value that is one path segment', () => {
 		"a'b(c)!*~",
 		'x'.repeat(MAX_IDENTIFIER_LENGTH),
 	])('encodes %j exactly as before', (value) => {
-		expect(itemPath(node, '/markets', ['EPIC', value])).toBe(`/markets/${encodeURIComponent(value)}`);
+		expect(itemPath(ctx, 0, '/markets', ['EPIC', value])).toBe(
+			`/markets/${encodeURIComponent(value)}`,
+		);
 	});
 
 	it('encodes the characters that have a meaning in a URL', () => {
-		expect(itemPath(node, '/markets', ['EPIC', 'A B+C?d#e'])).toBe('/markets/A%20B%2BC%3Fd%23e');
+		expect(itemPath(ctx, 0, '/markets', ['EPIC', 'A B+C?d#e'])).toBe('/markets/A%20B%2BC%3Fd%23e');
 	});
 
 	// An expression in a text field can give a number, for example a watchlist ID read from JSON.
 	it('writes a finite number as text, as before', () => {
-		expect(itemPath(node, '/watchlists', ['Watchlist', 123456789])).toBe('/watchlists/123456789');
-		expect(itemPath(node, '/watchlists', ['Watchlist', 0])).toBe('/watchlists/0');
+		expect(itemPath(ctx, 0, '/watchlists', ['Watchlist', 123456789])).toBe('/watchlists/123456789');
+		expect(itemPath(ctx, 0, '/watchlists', ['Watchlist', 0])).toBe('/watchlists/0');
 	});
 });
 
@@ -70,21 +69,48 @@ const REFUSED: Array<[label: string, value: unknown, reason: string]> = [
 	['an encoded slash', 'a%2Fb', 'must not contain a percent sign'],
 	['a percent sign', '100%', 'must not contain a percent sign'],
 	['a line break', 'a\nb', 'must not contain line breaks or other invisible characters'],
-	['a line break at the end', 'GOLD\n', 'must not contain line breaks or other invisible characters'],
+	[
+		'a line break at the end',
+		'GOLD\n',
+		'must not contain line breaks or other invisible characters',
+	],
 	['a carriage return', 'a\rb', 'must not contain line breaks or other invisible characters'],
 	['a NUL character', 'a\u0000b', 'must not contain line breaks or other invisible characters'],
 	['a DEL character', 'a\u007fb', 'must not contain line breaks or other invisible characters'],
 	['a zero-width space', 'a\u200bb', 'must not contain line breaks or other invisible characters'],
-	['a no-break space inside', 'a\u00a0b', 'must not contain line breaks or other invisible characters'],
+	[
+		'a no-break space inside',
+		'a\u00a0b',
+		'must not contain line breaks or other invisible characters',
+	],
 	['a line separator', 'a\u2028b', 'must not contain line breaks or other invisible characters'],
-	['half of a surrogate pair', 'a\ud800', 'must not contain line breaks or other invisible characters'],
+	[
+		'a paragraph separator',
+		'a\u2029b',
+		'must not contain line breaks or other invisible characters',
+	],
+	[
+		'a private-use character',
+		'a\ue000b',
+		'must not contain line breaks or other invisible characters',
+	],
+	[
+		'an unassigned character',
+		'a\u0378b',
+		'must not contain line breaks or other invisible characters',
+	],
+	[
+		'half of a surrogate pair',
+		'a\ud800',
+		'must not contain line breaks or other invisible characters',
+	],
 	[
 		'more than the allowed length',
 		'x'.repeat(MAX_IDENTIFIER_LENGTH + 1),
 		`must not be longer than ${MAX_IDENTIFIER_LENGTH} characters`,
 	],
-	['undefined', undefined, 'must be text'],
-	['null', null, 'must be text'],
+	['undefined', undefined, 'must not be empty'],
+	['null', null, 'must not be empty'],
 	['a boolean', true, 'must be text'],
 	['an object', { value: 'D1' }, 'must be text'],
 	['a list', ['D1'], 'must be text'],
@@ -96,7 +122,7 @@ describe('itemPath: a value that is not one path segment', () => {
 	it.each(REFUSED)('refuses %s', (_label, value, reason) => {
 		let thrown: unknown;
 		try {
-			itemPath(node, '/positions', ['Deal ID', value]);
+			itemPath(ctx, 0, '/positions', ['Deal ID', value]);
 		} catch (error) {
 			thrown = error;
 		}
@@ -114,10 +140,10 @@ describe('itemPath: a value that is not one path segment', () => {
 	});
 
 	it('names the field whose value is refused, also when it is not the first', () => {
-		expect(() => itemPath(node, '/watchlists', ['Watchlist', 'w1'], ['EPIC', '..'])).toThrow(
+		expect(() => itemPath(ctx, 0, '/watchlists', ['Watchlist', 'w1'], ['EPIC', '..'])).toThrow(
 			`EPIC must not be "." or "..". ${NOTHING_SENT}`,
 		);
-		expect(() => itemPath(node, '/watchlists', ['Watchlist', '..'], ['EPIC', 'GOLD'])).toThrow(
+		expect(() => itemPath(ctx, 0, '/watchlists', ['Watchlist', '..'], ['EPIC', 'GOLD'])).toThrow(
 			`Watchlist must not be "." or "..". ${NOTHING_SENT}`,
 		);
 	});
@@ -125,7 +151,7 @@ describe('itemPath: a value that is not one path segment', () => {
 	it('leaves the value out of the message and says how to give it', () => {
 		let thrown: NodeOperationError | undefined;
 		try {
-			itemPath(node, '/positions', ['Deal ID', 'UNREADABLE/VALUE']);
+			itemPath(ctx, 0, '/positions', ['Deal ID', 'UNREADABLE/VALUE']);
 		} catch (error) {
 			thrown = error as NodeOperationError;
 		}
@@ -137,13 +163,98 @@ describe('itemPath: a value that is not one path segment', () => {
 	it('the limit is 1000 characters', () => {
 		expect(MAX_IDENTIFIER_LENGTH).toBe(1000);
 	});
+
+	it('says which input item was refused', () => {
+		let thrown: NodeOperationError | undefined;
+		try {
+			itemPath(ctx, 3, '/positions', ['Deal ID', '..']);
+		} catch (error) {
+			thrown = error as NodeOperationError;
+		}
+		expect(thrown?.context.itemIndex).toBe(3);
+	});
+
+	// The same rule as for the messages in actions/ (tests/nodes/errorMessages.test.ts).
+	it.each(REFUSED)('the message for %s avoids the words error/problem/failure', (_label, value) => {
+		let message = '';
+		try {
+			itemPath(ctx, 0, '/positions', ['Deal ID', value]);
+		} catch (error) {
+			message = `${(error as NodeOperationError).message} ${(error as NodeOperationError).description}`;
+		}
+		expect(message).not.toBe('');
+		expect(message.toLowerCase()).not.toMatch(/\berror\b|\bproblem\b|\bfailure\b/);
+	});
+});
+
+describe('itemPath: the collection', () => {
+	it.each(['/positions', '/workingorders', '/clientsentiment'])('accepts %j', (collection) => {
+		expect(itemPath(ctx, 0, collection, ['Deal ID', 'D1'])).toBe(`${collection}/D1`);
+	});
+
+	// The collection is written in the node's code, never read from a field. A value in it would
+	// pass unchecked, so anything but one plain word after a slash is refused.
+	it.each([
+		'',
+		'/',
+		'positions',
+		'/positions/',
+		'/positions/D1',
+		'/positions/..',
+		'/watch lists',
+		'/positions?x=1',
+		'/markets/%2e%2e',
+		'//positions',
+		'/positions\\D1',
+	])('refuses %j, whatever the identifiers are', (collection) => {
+		let thrown: unknown;
+		try {
+			itemPath(ctx, 2, collection, ['Deal ID', 'D1']);
+		} catch (error) {
+			thrown = error;
+		}
+		expect(thrown).toBeInstanceOf(NodeOperationError);
+		expect((thrown as NodeOperationError).message).toBe(
+			`This operation built a request address that is not allowed. ${NOTHING_SENT}`,
+		);
+		expect((thrown as NodeOperationError).context.itemIndex).toBe(2);
+	});
 });
 
 describe('itemPath: an accepted value stays one segment when the address is parsed', () => {
 	// The characters that have a meaning in an address or look like one, plus a few plain ones.
 	const ALPHABET = [
-		'.', '/', '\\', '%', '2', 'e', 'E', 'f', 'F', ' ', '\t', '\n', '?', '#', ';', ':', '@', '&',
-		'=', '+', 'a', 'Z', '_', '-', '~', 'ä', '\u00a0', '\u200b', '\u3002', '\uff0e', '\uff0f',
+		'.',
+		'/',
+		'\\',
+		'%',
+		'2',
+		'e',
+		'E',
+		'f',
+		'F',
+		' ',
+		'\t',
+		'\n',
+		'?',
+		'#',
+		';',
+		':',
+		'@',
+		'&',
+		'=',
+		'+',
+		'a',
+		'Z',
+		'_',
+		'-',
+		'~',
+		'ä',
+		'\u00a0',
+		'\u200b',
+		'\u3002',
+		'\uff0e',
+		'\uff0f',
 	];
 
 	/** Every value of one or two characters, then longer ones from a fixed pseudo-random row. */
@@ -155,8 +266,8 @@ describe('itemPath: an accepted value stays one segment when the address is pars
 		}
 		let seed = 1;
 		const next = () => {
-			seed = (seed * 1103515245 + 12345) % 2147483648;
-			return seed;
+			seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+			return seed >>> 16;
 		};
 		for (let n = 0; n < 5000; n++) {
 			let value = '';
@@ -173,11 +284,11 @@ describe('itemPath: an accepted value stays one segment when the address is pars
 		for (const value of samples()) {
 			if (identifierProblem(value) !== undefined) {
 				refused += 1;
-				expect(() => itemPath(node, '/watchlists', ['Watchlist', value])).toThrow(NOTHING_SENT);
+				expect(() => itemPath(ctx, 0, '/watchlists', ['Watchlist', value])).toThrow(NOTHING_SENT);
 				continue;
 			}
 			accepted += 1;
-			const path = itemPath(node, '/watchlists', ['Watchlist', value], ['EPIC', value]);
+			const path = itemPath(ctx, 0, '/watchlists', ['Watchlist', value], ['EPIC', value]);
 			const parsed = new URL(`https://broker.invalid/api/v1${path}`);
 			const segments = parsed.pathname.split('/');
 			expect(parsed.pathname).toBe(`/api/v1${path}`);
@@ -188,7 +299,7 @@ describe('itemPath: an accepted value stays one segment when the address is pars
 			expect(decodeURIComponent(segments[4])).toBe(value);
 			expect(decodeURIComponent(segments[5])).toBe(value);
 		}
-		expect(accepted).toBeGreaterThan(500);
-		expect(refused).toBeGreaterThan(500);
+		expect(accepted).toBeGreaterThan(1500);
+		expect(refused).toBeGreaterThan(1500);
 	});
 });

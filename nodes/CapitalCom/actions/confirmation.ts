@@ -3,7 +3,6 @@ import {
 	NodeOperationError,
 	type IDataObject,
 	type IExecuteFunctions,
-	type INode,
 	type INodeProperties,
 } from 'n8n-workflow';
 import type { CapitalClientLike } from './session';
@@ -53,7 +52,8 @@ export interface WaitOptions {
 /** Poll GET /confirms/{ref} until the broker accepts/rejects, or the timeout elapses. */
 export async function waitForConfirmation(
 	client: CapitalClientLike,
-	node: INode,
+	ctx: Pick<IExecuteFunctions, 'getNode'>,
+	i: number,
 	dealReference: string,
 	opts: WaitOptions = {},
 ): Promise<IDataObject> {
@@ -66,7 +66,7 @@ export async function waitForConfirmation(
 	for (;;) {
 		const data = (await client.request(
 			'GET',
-			itemPath(node, '/confirms', ['Deal Reference', dealReference]),
+			itemPath(ctx, i, '/confirms', ['Deal Reference', dealReference]),
 		)) as IDataObject;
 		const dealStatus = data.dealStatus as string | undefined;
 		if (dealStatus === 'ACCEPTED' || dealStatus === 'REJECTED') {
@@ -88,20 +88,20 @@ export async function waitForConfirmation(
  */
 export async function confirmationAfterSend(
 	client: CapitalClientLike,
-	node: INode,
+	ctx: Pick<IExecuteFunctions, 'getNode'>,
+	i: number,
 	dealReference: string,
 ): Promise<IDataObject> {
-	const problem = identifierProblem(dealReference);
-	if (problem) {
+	if (identifierProblem(dealReference)) {
 		return {
 			status: 'UNKNOWN',
 			message:
-				`The request was sent, but its confirmation was not read: the deal reference in the broker's answer ${problem}. ` +
+				"The request was sent, but its confirmation was not read: the deal reference in the broker's answer cannot be used in a request address. " +
 				'The request may already have been processed: check your positions and orders before sending it again.',
 		};
 	}
 	try {
-		return await waitForConfirmation(client, node, dealReference);
+		return await waitForConfirmation(client, ctx, i, dealReference);
 	} catch (error) {
 		const reason = error instanceof Error && error.message ? error.message : String(error);
 		return {
@@ -124,11 +124,11 @@ export async function executeConfirmation(
 		case 'get':
 			return client.request(
 				'GET',
-				itemPath(ctx.getNode(), '/confirms', ['Deal Reference', dealReference]),
+				itemPath(ctx, i, '/confirms', ['Deal Reference', dealReference]),
 			);
 		case 'waitFor': {
 			const timeoutMs = (ctx.getNodeParameter('timeout', i, 15) as number) * 1000;
-			return waitForConfirmation(client, ctx.getNode(), dealReference, { timeoutMs });
+			return waitForConfirmation(client, ctx, i, dealReference, { timeoutMs });
 		}
 		default:
 			throw new NodeOperationError(

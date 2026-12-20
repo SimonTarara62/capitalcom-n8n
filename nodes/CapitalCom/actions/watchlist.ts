@@ -72,7 +72,7 @@ export async function executeWatchlist(
 			return client.request('GET', '/watchlists');
 		case 'get': {
 			const id = ctx.getNodeParameter('watchlistId', i, '', { extractValue: true }) as string;
-			return client.request('GET', itemPath(ctx.getNode(), '/watchlists', ['Watchlist', id]));
+			return client.request('GET', itemPath(ctx, i, '/watchlists', ['Watchlist', id]));
 		}
 		case 'create': {
 			const name = ctx.getNodeParameter('name', i) as string;
@@ -81,7 +81,7 @@ export async function executeWatchlist(
 		case 'addMarket': {
 			const id = ctx.getNodeParameter('watchlistId', i, '', { extractValue: true }) as string;
 			const epic = ctx.getNodeParameter('epic', i) as string;
-			return client.request('PUT', itemPath(ctx.getNode(), '/watchlists', ['Watchlist', id]), {
+			return client.request('PUT', itemPath(ctx, i, '/watchlists', ['Watchlist', id]), {
 				body: { epic },
 			});
 		}
@@ -90,13 +90,13 @@ export async function executeWatchlist(
 			const epic = ctx.getNodeParameter('epic', i) as string;
 			await client.request(
 				'DELETE',
-				itemPath(ctx.getNode(), '/watchlists', ['Watchlist', id], ['EPIC', epic]),
+				itemPath(ctx, i, '/watchlists', ['Watchlist', id], ['EPIC', epic]),
 			);
 			return { deleted: true };
 		}
 		case 'delete': {
 			const id = ctx.getNodeParameter('watchlistId', i, '', { extractValue: true }) as string;
-			await client.request('DELETE', itemPath(ctx.getNode(), '/watchlists', ['Watchlist', id]));
+			await client.request('DELETE', itemPath(ctx, i, '/watchlists', ['Watchlist', id]));
 			return { deleted: true };
 		}
 		default:

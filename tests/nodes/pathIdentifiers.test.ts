@@ -16,7 +16,7 @@ import { FakeClient, fakeExecute } from './helpers';
 
 type Executor = (client: CapitalClientLike, ctx: IExecuteFunctions, i: number) => Promise<unknown>;
 
-const NOTHING_SENT = 'Nothing was sent to the broker.';
+const NOTHING_SENT = 'Nothing was sent to the broker for this item.';
 
 /** One operation that puts the value of one field into the request path. */
 interface Case {
@@ -227,10 +227,6 @@ function run(c: Case, value: unknown) {
 }
 
 describe('an operation with an identifier in the request path', () => {
-	it('covers every operation that has one', () => {
-		expect(CASES).toHaveLength(16);
-	});
-
 	describe.each(CASES)('$name ($field)', (c) => {
 		it('a normal value sends the same request as before', async () => {
 			const { client, promise } = run(c, c.params[c.field]);
@@ -290,7 +286,12 @@ describe('Watchlist chosen with the resource locator', () => {
 });
 
 describe('through node.execute() with the real client', () => {
-	const credentials = { apiKey: 'K', identifier: 'me@example.com', password: 'p', environment: 'demo' };
+	const credentials = {
+		apiKey: 'K',
+		identifier: 'me@example.com',
+		password: 'p',
+		environment: 'demo',
+	};
 
 	function http() {
 		const calls: string[] = [];
@@ -321,23 +322,29 @@ describe('through node.execute() with the real client', () => {
 	});
 
 	it.each([
-		[{ resource: 'watchlist', operation: 'removeMarket', watchlistId: '..', epic: 'GOLD' }, 'Watchlist'],
+		[
+			{ resource: 'watchlist', operation: 'removeMarket', watchlistId: '..', epic: 'GOLD' },
+			'Watchlist',
+		],
 		[{ resource: 'watchlist', operation: 'removeMarket', watchlistId: 'w1', epic: '..' }, 'EPIC'],
 		[{ resource: 'position', operation: 'close', dealId: '.' }, 'Deal ID'],
 		[{ resource: 'order', operation: 'cancel', dealId: 'a/b' }, 'Deal ID'],
-	])('a crafted value makes no HTTP request at all, not even a login: %j', async (params, field) => {
-		const { calls, request } = http();
-		const ctx = fakeExecute({ params, credentials, httpRequest: request });
-		const error = await new CapitalCom().execute.call(ctx).then(
-			() => undefined,
-			(reason: unknown) => reason,
-		);
-		// A parameter that is refused stays a parameter error; it is not reported as an API error.
-		expect(error).toBeInstanceOf(NodeOperationError);
-		expect((error as NodeOperationError).message.startsWith(`${field} must `)).toBe(true);
-		expect((error as NodeOperationError).message.endsWith(` ${NOTHING_SENT}`)).toBe(true);
-		expect(calls).toEqual([]);
-	});
+	])(
+		'a crafted value makes no HTTP request at all, not even a login: %j',
+		async (params, field) => {
+			const { calls, request } = http();
+			const ctx = fakeExecute({ params, credentials, httpRequest: request });
+			const error = await new CapitalCom().execute.call(ctx).then(
+				() => undefined,
+				(reason: unknown) => reason,
+			);
+			// A parameter that is refused stays a parameter error; it is not reported as an API error.
+			expect(error).toBeInstanceOf(NodeOperationError);
+			expect((error as NodeOperationError).message.startsWith(`${field} must `)).toBe(true);
+			expect((error as NodeOperationError).message.endsWith(` ${NOTHING_SENT}`)).toBe(true);
+			expect(calls).toEqual([]);
+		},
+	);
 
 	it('with Continue On Fail the item says which field was refused and that nothing was sent', async () => {
 		const { calls, request } = http();
@@ -360,14 +367,94 @@ describe('through node.execute() with the real client', () => {
 	});
 });
 
+describe('several input items in one run', () => {
+	const credentials = {
+		apiKey: 'K',
+		identifier: 'me@example.com',
+		password: 'p',
+		environment: 'demo',
+	};
+
+	/** Position: Close for three items; the Deal ID differs per item. */
+	function closeThree(dealIds: unknown[], continueOnFail: boolean) {
+		const calls: string[] = [];
+		const ctx = fakeExecute({
+			params: { resource: 'position', operation: 'close' },
+			itemCount: dealIds.length,
+			credentials,
+			continueOnFail,
+			httpRequest: async (opts: Record<string, unknown>) => {
+				const url = String(opts.url);
+				calls.push(
+					`${opts.method} ${url.replace('https://demo-api-capital.backend-capital.com/api/v1', '')}`,
+				);
+				if (url.endsWith('/session') && opts.method === 'POST') {
+					return { statusCode: 200, headers: { CST: 'C', 'X-SECURITY-TOKEN': 'T' }, body: {} };
+				}
+				return { statusCode: 200, headers: {}, body: {} };
+			},
+		});
+		const byName = ctx.getNodeParameter.bind(ctx) as (...args: unknown[]) => unknown;
+		(ctx as unknown as { getNodeParameter: unknown }).getNodeParameter = (
+			name: string,
+			i: number,
+			...rest: unknown[]
+		) => (name === 'dealId' ? dealIds[i] : byName(name, i, ...rest));
+		return { calls, ctx };
+	}
+
+	it('the message speaks of the refused item only and carries its index', async () => {
+		const { calls, ctx } = closeThree(['D1', '', 'D3'], false);
+		const error = await new CapitalCom().execute.call(ctx).then(
+			() => undefined,
+			(reason: unknown) => reason,
+		);
+		expect(error).toBeInstanceOf(NodeOperationError);
+		expect((error as NodeOperationError).message).toBe(
+			`Deal ID must not be empty. ${NOTHING_SENT}`,
+		);
+		expect((error as NodeOperationError).context.itemIndex).toBe(1);
+		// The item before it was sent; the refused one and the one after it were not.
+		expect(calls).toEqual(['POST /session', 'DELETE /positions/D1']);
+	});
+
+	it('with Continue On Fail the other items are sent and the refused one says so on its own row', async () => {
+		const { calls, ctx } = closeThree(['D1', '..', 'D3'], true);
+		const out = await new CapitalCom().execute.call(ctx);
+		expect(out).toEqual([
+			[
+				{ json: { deleted: true }, pairedItem: { item: 0 } },
+				{
+					json: { error: `Deal ID must not be "." or "..". ${NOTHING_SENT}` },
+					pairedItem: { item: 1 },
+				},
+				{ json: { deleted: true }, pairedItem: { item: 2 } },
+			],
+		]);
+		expect(calls).toEqual(['POST /session', 'DELETE /positions/D1', 'DELETE /positions/D3']);
+	});
+});
+
 describe('the confirmation after an order that was sent', () => {
 	const open = {
-		operation: 'open', epic: 'GOLD', direction: 'BUY', size: 1, stopsLimits: {},
-		dryRun: false, waitForConfirmation: true,
+		operation: 'open',
+		epic: 'GOLD',
+		direction: 'BUY',
+		size: 1,
+		stopsLimits: {},
+		dryRun: false,
+		waitForConfirmation: true,
 	};
 	const create = {
-		operation: 'create', epic: 'GOLD', direction: 'BUY', size: 1, orderType: 'LIMIT', level: 1900,
-		stopsLimits: {}, dryRun: false, waitForConfirmation: true,
+		operation: 'create',
+		epic: 'GOLD',
+		direction: 'BUY',
+		size: 1,
+		orderType: 'LIMIT',
+		level: 1900,
+		stopsLimits: {},
+		dryRun: false,
+		waitForConfirmation: true,
 	};
 
 	it.each([
@@ -385,7 +472,7 @@ describe('the confirmation after an order that was sent', () => {
 			expect(out.dealReference).toBe('../R1');
 			expect(out.confirmation.status).toBe('UNKNOWN');
 			expect(out.confirmation.message).toContain('The request was sent');
-			expect(out.confirmation.message).toContain('must not contain a slash or backslash');
+			expect(out.confirmation.message).toContain('cannot be used in a request address');
 			expect(out.confirmation.message).toContain('may already have been processed');
 			expect(out.confirmation.message).not.toContain(NOTHING_SENT);
 			expect(client.calls.map((call) => call.args.slice(0, 2).join(' '))).toEqual([sent]);
@@ -396,6 +483,7 @@ describe('the confirmation after an order that was sent', () => {
 describe('the node sources', () => {
 	// eslint-disable-next-line @n8n/community-nodes/no-restricted-globals
 	const ROOT = join(__dirname, '../..');
+	const HELPER = 'nodes/CapitalCom/paths.ts';
 
 	function sources(dir: string): string[] {
 		return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -407,27 +495,104 @@ describe('the node sources', () => {
 
 	const files = sources(join(ROOT, 'nodes')).map((file) => relative(ROOT, file));
 	const read = (file: string) => readFileSync(join(ROOT, file), 'utf-8');
+	const count = (text: string, pattern: RegExp) => text.match(pattern)?.length ?? 0;
+
+	/** The text of a call from its opening bracket to the matching closing one. */
+	function callText(src: string, open: number): string {
+		let depth = 0;
+		let quote = '';
+		for (let at = open; at < src.length; at++) {
+			const ch = src[at];
+			if (quote) {
+				if (ch === '\\') at += 1;
+				else if (ch === quote) quote = '';
+			} else if (ch === "'" || ch === '"' || ch === '`') {
+				quote = ch;
+			} else if (ch === '(') {
+				depth += 1;
+			} else if (ch === ')') {
+				depth -= 1;
+				if (depth === 0) return src.slice(open, at + 1);
+			}
+		}
+		throw new Error('a call that does not end');
+	}
+
+	/** Every use of itemPath() in a file: what stands before it, the call, what follows it. */
+	function itemPathCalls(src: string): Array<{ before: string; call: string; after: string }> {
+		return [...src.matchAll(/\bitemPath\(/g)].map((match) => {
+			const start = match.index as number;
+			const open = start + 'itemPath'.length;
+			const call = callText(src, open);
+			return {
+				before: src.slice(0, start),
+				call,
+				after: src.slice(open + call.length),
+			};
+		});
+	}
 
 	// A request path is either a plain text in quotes or built by itemPath().
-	const REQUEST = /\.request\(/g;
+	const REQUEST = /\.request\b/g;
 	const CHECKED_REQUEST =
 		/\.request\(\s*'(?:GET|POST|PUT|DELETE)',\s*(?:'\/[A-Za-z/]*'\s*[,)]|itemPath\()/g;
 
 	it('finds the files and requests it is meant to check', () => {
-		expect(files).toContain('nodes/CapitalCom/paths.ts');
-		const requests = files.reduce((sum, file) => sum + (read(file).match(REQUEST)?.length ?? 0), 0);
-		expect(requests).toBeGreaterThanOrEqual(36);
+		expect(files).toContain(HELPER);
+		expect(files.reduce((sum, file) => sum + count(read(file), REQUEST), 0)).toBeGreaterThanOrEqual(
+			36,
+		);
 	});
 
 	it.each(files)('%s builds every request path from plain text or with itemPath()', (file) => {
 		const src = read(file);
-		expect(src.match(CHECKED_REQUEST)?.length ?? 0).toBe(src.match(REQUEST)?.length ?? 0);
+		// Also fails for client.request that is passed on, bound or called in another way.
+		expect(count(src, CHECKED_REQUEST)).toBe(count(src, REQUEST));
 	});
 
-	it.each(files.filter((file) => file !== 'nodes/CapitalCom/paths.ts'))(
-		'%s encodes no path segment itself',
+	it.each(files.filter((file) => file !== HELPER))(
+		'%s uses itemPath() only as the whole path of a request, with a plain collection',
 		(file) => {
-			expect(read(file)).not.toMatch(/encodeURI|escape\(/);
+			for (const { before, call, after } of itemPathCalls(read(file))) {
+				// Nothing is put before the result ...
+				expect(before).toMatch(/\.request\(\s*'(?:GET|POST|PUT|DELETE)',\s*$/);
+				// ... and nothing after it.
+				expect(after).toMatch(/^\s*[,)]/);
+				// The collection is one plain word in quotes, and every identifier comes with its field name.
+				expect(call).toMatch(
+					/^\(\s*ctx,\s*i,\s*'\/[A-Za-z]+'(?:,\s*\['[A-Za-z ]+', [A-Za-z[\]0-9.]+\])+,?\s*\)$/,
+				);
+			}
 		},
 	);
+
+	it('the cases of this file are all the identifiers that the sources put into a path', () => {
+		const inSources = files
+			.filter((file) => file !== HELPER)
+			.flatMap((file) => itemPathCalls(read(file)))
+			.reduce((sum, { call }) => sum + count(call, /\['/g), 0);
+		// The poll in waitForConfirmation() serves Confirmation: Wait For and, with the broker's
+		// own deal reference, the confirmation after an order.
+		expect(inSources).toBe(CASES.length);
+	});
+
+	it.each(files.filter((file) => file !== HELPER))('%s encodes no path segment itself', (file) => {
+		expect(read(file)).not.toMatch(/encodeURI|escape\(/);
+	});
+
+	it.each(files.filter((file) => file !== 'nodes/CapitalCom/transport.ts'))(
+		'%s sends no HTTP request past the client',
+		(file) => {
+			expect(read(file)).not.toMatch(
+				/httpRequest|requestWithAuthentication|helpers\s*\.\s*request\b/,
+			);
+		},
+	);
+
+	it('the client builds an address only from plain text or from the path it was given', () => {
+		const src = readFileSync(join(ROOT, 'transport/client.ts'), 'utf-8');
+		expect(count(src, /this\.url\(/g)).toBeGreaterThanOrEqual(5);
+		expect(count(src, /this\.url\((?:'\/[A-Za-z/]*'|path)\)/g)).toBe(count(src, /this\.url\(/g));
+		expect(count(src, /\bapiBaseUrl\(/g)).toBe(1);
+	});
 });

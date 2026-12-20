@@ -196,11 +196,7 @@ export async function executeOrder(
 				(ctx.getNodeParameter('waitForConfirmation', i, false) as boolean) &&
 				typeof result.dealReference === 'string'
 			) {
-				result.confirmation = await confirmationAfterSend(
-					client,
-					ctx.getNode(),
-					result.dealReference,
-				);
+				result.confirmation = await confirmationAfterSend(client, ctx, i, result.dealReference);
 			}
 			return result;
 		}
@@ -211,18 +207,13 @@ export async function executeOrder(
 			const gtd = ctx.getNodeParameter('goodTillDate', i, '') as string;
 			if (level) body.level = level; // 0 is treated as "unset" — a v1 simplification (same convention as tradeBody.ts)
 			if (gtd) body.goodTillDate = gtd;
-			return client.request(
-				'PUT',
-				itemPath(ctx.getNode(), '/workingorders', ['Deal ID', dealId]),
-				{ body },
-			);
+			return client.request('PUT', itemPath(ctx, i, '/workingorders', ['Deal ID', dealId]), {
+				body,
+			});
 		}
 		case 'cancel': {
 			const dealId = ctx.getNodeParameter('dealId', i) as string;
-			return client.request(
-				'DELETE',
-				itemPath(ctx.getNode(), '/workingorders', ['Deal ID', dealId]),
-			);
+			return client.request('DELETE', itemPath(ctx, i, '/workingorders', ['Deal ID', dealId]));
 		}
 		default:
 			throw new NodeOperationError(ctx.getNode(), `Unsupported order operation: ${operation}`, {
