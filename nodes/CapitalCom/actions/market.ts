@@ -5,6 +5,7 @@ import {
 	type INodeProperties,
 } from 'n8n-workflow';
 import type { CapitalClientLike } from './session';
+import { itemPath } from '../paths';
 import { simplifyMarket } from '../simplify';
 
 /** The broker answers 400 (error.too-many.epics) above this many EPICs in one request. */
@@ -217,7 +218,7 @@ export async function executeMarket(
 			const epic = ctx.getNodeParameter('epic', i) as string;
 			const data = (await client.request(
 				'GET',
-				`/markets/${encodeURIComponent(epic)}`,
+				itemPath(ctx.getNode(), '/markets', ['EPIC', epic]),
 			)) as IDataObject;
 			if (ctx.getNodeParameter('simple', i, true) as boolean) {
 				return simplifyMarket(data);
@@ -234,7 +235,7 @@ export async function executeMarket(
 			const to = ctx.getNodeParameter('to', i, '') as string;
 			if (from) qs.from = from;
 			if (to) qs.to = to;
-			return client.request('GET', `/prices/${encodeURIComponent(epic)}`, { qs });
+			return client.request('GET', itemPath(ctx.getNode(), '/prices', ['EPIC', epic]), { qs });
 		}
 		case 'getSentiment': {
 			const raw = ctx.getNodeParameter('marketIds', i) as string;
@@ -245,7 +246,10 @@ export async function executeMarket(
 				});
 			}
 			if (ids.length === 1) {
-				return client.request('GET', `/clientsentiment/${encodeURIComponent(ids[0])}`);
+				return client.request(
+					'GET',
+					itemPath(ctx.getNode(), '/clientsentiment', ['Market IDs', ids[0]]),
+				);
 			}
 			// One request per 50 market IDs, merged into one answer of the same shape.
 			const parts: IDataObject[] = [];
@@ -266,7 +270,11 @@ export async function executeMarket(
 			const limit = ctx.getNodeParameter('limit', i, 0) as number;
 			const qs: IDataObject = {};
 			if (limit) qs.limit = limit;
-			return client.request('GET', `/marketnavigation/${encodeURIComponent(nodeId)}`, { qs });
+			return client.request(
+				'GET',
+				itemPath(ctx.getNode(), '/marketnavigation', ['Node ID', nodeId]),
+				{ qs },
+			);
 		}
 		default:
 			throw new NodeOperationError(ctx.getNode(), `Unsupported market operation: ${operation}`, {
