@@ -1,11 +1,11 @@
 // n8n gives the node its own copy of `n8n-workflow` at run time, so the copy this package
 // is built against is not the one a workflow runs on. These tests pin that the whole suite
-// runs against the oldest and the newest copy the lock file holds, and that each run
-// really gets the copy it names.
+// runs against the copy at the root of the lock file and against the newest copy the lock
+// file holds, and that each run really gets the copy it names.
 
 // Test-only: this Node built-in is banned in the published node, never in tests.
 // eslint-disable-next-line @n8n/community-nodes/no-restricted-imports
-import { join } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 import lock from '../package-lock.json';
 
@@ -20,7 +20,8 @@ const ROOT = join(__dirname, '..');
 const config = jest.requireActual<{ projects?: Project[] }>('../jest.config.js');
 const projects = config.projects ?? [];
 
-// CI sets this to test one copy from outside the lock file: the newest release on npm.
+// Set by hand to run the suite against one copy from outside the lock file, for example
+// the newest release on npm.
 // eslint-disable-next-line @n8n/community-nodes/no-restricted-globals
 const GIVEN = process.env.N8N_WORKFLOW_DIR;
 
@@ -49,6 +50,9 @@ function directoryOf(project: Project): string {
 const describeLockFile = GIVEN ? describe.skip : describe;
 
 describeLockFile('the copies of n8n-workflow the suite runs against', () => {
+	// When this fails, the lock file holds one copy only: n8n's tools no longer bring a newer
+	// one, and the suite runs against the development copy alone. Then test a newer copy in
+	// another way (see N8N_WORKFLOW_DIR in jest.config.js) before this test is changed.
 	it('finds more than one copy in the lock file, the root one included', () => {
 		expect(inLock.length).toBeGreaterThan(1);
 		expect(rootVersion).toMatch(/^\d+\.\d+\.\d+$/);
@@ -96,6 +100,26 @@ describe('every run', () => {
 	it('with N8N_WORKFLOW_DIR set, runs against that copy alone', () => {
 		if (!GIVEN) return;
 		expect(projects).toHaveLength(1);
-		expect(directoryOf(projects[0])).toBe(GIVEN);
+		expect(directoryOf(projects[0])).toBe(resolve(GIVEN));
+	});
+
+	it('takes a relative N8N_WORKFLOW_DIR from the directory jest is started in', () => {
+		/* eslint-disable @n8n/community-nodes/no-restricted-globals */
+		const before = process.env.N8N_WORKFLOW_DIR;
+		process.env.N8N_WORKFLOW_DIR = relative(process.cwd(), join(ROOT, COPY));
+		try {
+			let fresh: { projects: Project[] } | undefined;
+			jest.isolateModules(() => {
+				fresh = jest.requireActual<{ projects: Project[] }>('../jest.config.js');
+			});
+
+			expect(fresh!.projects).toHaveLength(1);
+			expect(directoryOf(fresh!.projects[0])).toBe(join(ROOT, COPY));
+			expect(fresh!.projects[0].displayName).toBe(`n8n-workflow ${rootVersion}`);
+		} finally {
+			if (before === undefined) delete process.env.N8N_WORKFLOW_DIR;
+			else process.env.N8N_WORKFLOW_DIR = before;
+		}
+		/* eslint-enable @n8n/community-nodes/no-restricted-globals */
 	});
 });

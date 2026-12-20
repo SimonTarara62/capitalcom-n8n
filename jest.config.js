@@ -5,6 +5,8 @@
 //
 // With N8N_WORKFLOW_DIR set to the directory of another copy, the suite runs against that
 // copy alone. This is for a run by hand, for example against the newest release on npm.
+const path = require('node:path');
+
 const lock = require('./package-lock.json');
 
 const COPY = 'node_modules/n8n-workflow';
@@ -29,7 +31,11 @@ function isNewer(a, b) {
 
 function copiesToTest() {
 	const given = process.env.N8N_WORKFLOW_DIR;
-	if (given) return [{ dir: given, version: require(`${given}/package.json`).version }];
+	if (given) {
+		// A relative path counts from the directory jest is started in.
+		const dir = path.resolve(given);
+		return [{ dir, version: require(`${dir}/package.json`).version }];
+	}
 
 	const copies = Object.entries(lock.packages)
 		.filter(([path]) => path === COPY || path.endsWith(`/${COPY}`))

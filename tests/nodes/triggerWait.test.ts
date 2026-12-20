@@ -47,18 +47,22 @@ describe('sleepUnlessAborted', () => {
 		expect(jest.getTimerCount()).toBe(0);
 	});
 
-	it('ends with false within a second of an abort, and leaves no timer behind', async () => {
-		const controller = new AbortController();
-		const wait = start(60_000, controller.signal);
-		await jest.advanceTimersByTimeAsync(10_300);
-		expect(wait.result).toBeUndefined();
+	// Each of these moments is 1 ms after a slice began: the longest an abort has to wait.
+	it.each([1, 10_001, 59_001])(
+		'ends with false within a second of an abort %i ms into the wait, and leaves no timer behind',
+		async (at) => {
+			const controller = new AbortController();
+			const wait = start(60_000, controller.signal);
+			await jest.advanceTimersByTimeAsync(at);
+			expect(wait.result).toBeUndefined();
 
-		controller.abort();
-		await jest.advanceTimersByTimeAsync(1_000);
+			controller.abort();
+			await jest.advanceTimersByTimeAsync(999);
 
-		expect(wait.result).toBe(false);
-		expect(jest.getTimerCount()).toBe(0);
-	});
+			expect(wait.result).toBe(false);
+			expect(jest.getTimerCount()).toBe(0);
+		},
+	);
 
 	it('ends with false when the abort comes in the last moment of the wait', async () => {
 		const controller = new AbortController();

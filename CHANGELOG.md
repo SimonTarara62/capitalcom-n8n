@@ -13,9 +13,10 @@ All notable changes to this project are documented here. The format is based on
   On such an n8n, versions 0.3.0 to 0.3.3 connected and delivered messages, but sent no ping
   and did not reconnect once the connection was closed, and they reported no error. The
   server closes a connection after 5 minutes without a message and ends the session behind
-  it after 10 minutes without activity, so the trigger went silent until the workflow was
-  deactivated and activated again. The trigger now waits with `sleep`, which every n8n
-  supplies. If you use the trigger on n8n 2.34.0 or later, update to this version.
+  it after 10 minutes without activity. After such a close the trigger stayed silent until
+  the workflow was deactivated and activated again. The trigger now waits with `sleep`,
+  which every checked release of `n8n-workflow` exports, from 1.120.38 to 3.7.2. If you use
+  the trigger on n8n 2.34.0 or later, update to this version.
 
 ### Changed
 
@@ -36,7 +37,8 @@ All notable changes to this project are documented here. The format is based on
     the confirmation is `UNKNOWN`, with the note to check positions and orders before
     sending again.
 - Trigger: on an n8n that does not supply the wait it needs, the trigger now refuses to start
-  and says so, instead of going silent later.
+  and says so, instead of going silent later. If the wait fails while the trigger runs, the
+  trigger writes an error to the log.
 
 ### Internal
 

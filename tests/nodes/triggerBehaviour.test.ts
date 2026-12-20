@@ -348,11 +348,12 @@ it('leaves nothing waiting a second after closeFunction, while the next ping was
 	try {
 		const { response, socket } = await startTrigger();
 		socket.fireOpen();
-		await jest.advanceTimersByTimeAsync(10_300);
+		// 1 ms after a slice of the wait began: the longest a stop has to wait.
+		await jest.advanceTimersByTimeAsync(10_001);
 		expect(jest.getTimerCount()).toBeGreaterThan(0); // the wait for the next ping
 
 		await response.closeFunction!();
-		await jest.advanceTimersByTimeAsync(1_000);
+		await jest.advanceTimersByTimeAsync(999);
 
 		expect(jest.getTimerCount()).toBe(0);
 	} finally {
@@ -366,11 +367,11 @@ it('leaves nothing waiting a second after closeFunction, while a reconnect was p
 		const { response, socket } = await startTrigger();
 		socket.fireOpen();
 		socket.close(); // the broker drops us: the pause before the reconnect starts
-		await jest.advanceTimersByTimeAsync(300);
+		await jest.advanceTimersByTimeAsync(1);
 		expect(jest.getTimerCount()).toBeGreaterThan(0);
 
 		await response.closeFunction!();
-		await jest.advanceTimersByTimeAsync(1_000);
+		await jest.advanceTimersByTimeAsync(999);
 
 		expect(jest.getTimerCount()).toBe(0);
 		expect(FakeSocket.instances).toHaveLength(1);
@@ -384,10 +385,10 @@ it('leaves no ping wait of a dropped connection behind after a second', async ()
 	try {
 		const { socket } = await startTrigger();
 		socket.fireOpen();
-		await jest.advanceTimersByTimeAsync(10_300);
+		await jest.advanceTimersByTimeAsync(10_001);
 
 		socket.close(); // the broker drops us
-		await jest.advanceTimersByTimeAsync(1_000);
+		await jest.advanceTimersByTimeAsync(999);
 
 		// Only the pause before the reconnect is still running, not the dropped connection's ping.
 		expect(jest.getTimerCount()).toBe(1);

@@ -125,9 +125,6 @@ reconnects automatically on drops. When the server ends the session behind the c
 reconnects. See [Limits and disconnects](#limits-and-disconnects) for the one case it
 cannot recover from on its own.
 
-Use version 0.3.4 or later on n8n 2.34.0 and later: versions 0.3.0 to 0.3.3 send no ping and
-do not reconnect there.
-
 ## Quickstart
 
 A safe first workflow:

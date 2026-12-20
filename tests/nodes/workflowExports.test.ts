@@ -41,31 +41,74 @@ function compiled(file: string): string {
 	}).outputText;
 }
 
-const REQUIRE = 'require("n8n-workflow")';
+// Every `require` of the package or of a path inside it, in either kind of quotes.
+const ANY_REQUIRE = /require\((["'])n8n-workflow(?:\/[^"']*)?\1\)/g;
 // The one form whose uses can be listed: `const n8n_workflow_1 = require("n8n-workflow");`
 const NAMED_IMPORT = /(?:const|var|let) (\w+) = require\("n8n-workflow"\);/g;
 
-interface Use {
-	file: string;
+interface Uses {
 	names: string[];
-	/** `require("n8n-workflow")` in a form whose uses cannot be listed, such as `import *`. */
+	/** A `require` of `n8n-workflow` in a form whose uses cannot be listed, such as `import *`. */
 	unlisted: number;
 }
 
-const USES: Use[] = SOURCES.map((file) => {
-	const js = compiled(file);
+/** What a compiled file reads from `n8n-workflow`. */
+function usesIn(js: string): Uses {
 	const bindings = [...js.matchAll(NAMED_IMPORT)].map((match) => match[1]);
 	const names = bindings.flatMap((binding) =>
 		[...js.matchAll(new RegExp(`\\b${binding}\\.(\\w+)`, 'g'))].map((match) => match[1]),
 	);
 	return {
-		file: relative(ROOT, file),
 		names: [...new Set(names)],
-		unlisted: js.split(REQUIRE).length - 1 - bindings.length,
+		unlisted: [...js.matchAll(ANY_REQUIRE)].length - bindings.length,
 	};
-});
+}
+
+const USES = SOURCES.map((file) => ({ file: relative(ROOT, file), ...usesIn(compiled(file)) }));
 
 const USED = [...new Set(USES.flatMap((use) => use.names))].sort();
+
+// The tests are not built, and jest does not type-check them, so nothing else sees a name
+// that a test imports from `n8n-workflow`. The integration tests are among them: they run
+// by hand only. This file is left out: it holds samples of compiled code as text.
+// eslint-disable-next-line @n8n/community-nodes/no-restricted-globals
+const TEST_SOURCES = sourcesIn(join(ROOT, 'tests')).filter((file) => file !== __filename);
+const USED_BY_TESTS = [
+	...new Set(TEST_SOURCES.flatMap((file) => usesIn(compiled(file)).names)),
+].sort();
+
+describe('the list of what a compiled file reads from n8n-workflow', () => {
+	it('lists the names of a name-by-name import', () => {
+		const js = [
+			'const n8n_workflow_1 = require("n8n-workflow");',
+			'await (0, n8n_workflow_1.sleep)(5);',
+			'throw new n8n_workflow_1.NodeOperationError(node, "x");',
+			'await (0, n8n_workflow_1.sleep)(6);',
+		].join('\n');
+
+		expect(usesIn(js)).toEqual({ names: ['sleep', 'NodeOperationError'], unlisted: 0 });
+	});
+
+	it.each([
+		['a namespace import', 'const workflow = __importStar(require("n8n-workflow"));'],
+		['a require in single quotes', "const workflow = require('n8n-workflow');"],
+		['a path inside the package', 'const common_1 = require("n8n-workflow/common");'],
+		['a deep path in single quotes', "const x = require('n8n-workflow/dist/cjs/utils');"],
+		[
+			'an import at run time',
+			"Promise.resolve().then(() => __importStar(require('n8n-workflow')));",
+		],
+	])('counts %s as a use it cannot list', (_form, js) => {
+		expect(usesIn(js)).toEqual({ names: [], unlisted: 1 });
+	});
+
+	it('leaves another package alone, also one whose name starts the same way', () => {
+		expect(usesIn('const x = require("n8n-workflow-extra"); x.sleep(1);')).toEqual({
+			names: [],
+			unlisted: 0,
+		});
+	});
+});
 
 describe('what the node reads from n8n-workflow at run time', () => {
 	it('finds the sources, the trigger among them', () => {
@@ -89,6 +132,20 @@ describe('what the node reads from n8n-workflow at run time', () => {
 	it.each(USED)('%s exists in the n8n-workflow this run uses', (name) => {
 		expect(typeof (workflow as unknown as Record<string, unknown>)[name]).not.toBe('undefined');
 	});
+
+	it('finds the tests, the integration tests among them', () => {
+		expect(TEST_SOURCES.map((file) => relative(ROOT, file))).toEqual(
+			expect.arrayContaining(['tests/integration/stream.test.ts', 'tests/nodes/paths.test.ts']),
+		);
+		expect(USED_BY_TESTS.length).toBeGreaterThan(0);
+	});
+
+	it.each(USED_BY_TESTS)(
+		'%s, which a test reads, exists in the n8n-workflow this run uses',
+		(name) => {
+			expect(typeof (workflow as unknown as Record<string, unknown>)[name]).not.toBe('undefined');
+		},
+	);
 
 	it('keeps n8n-workflow out of transport/', () => {
 		expect(USES.filter((use) => use.file.startsWith('transport/') && use.names.length > 0)).toEqual(
