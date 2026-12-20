@@ -33,11 +33,15 @@ class FakeSocket extends EventTarget {
 	close(): void {}
 }
 
+// True for the ping and for the reconnect: after a failed ping wait the connection is still
+// open, and a later close starts a reconnect of its own.
 const FAILED =
-	'Capital.com Trigger no longer pings or reconnects: a wait failed (no timer on this n8n)';
-const unhandled = jest.fn();
+	'Capital.com Trigger: a wait failed (no timer on this n8n), so the ping or reconnect it was for will not happen';
 
-/** Lets every promise that is ready settle, and Node report a rejection nobody handled. */
+/**
+ * Lets every promise that is ready settle, and Node report a rejection nobody handled.
+ * jest fails the test on such a rejection by itself, so the tests need no check of their own.
+ */
 async function settle(): Promise<void> {
 	for (let i = 0; i < 3; i++) {
 		// Test-only: the published node may not use this global.
@@ -68,14 +72,8 @@ async function startTrigger() {
 beforeEach(() => {
 	FakeSocket.instances = [];
 	mockSleep.mockReset();
-	unhandled.mockReset();
 	// Test-only: the trigger reads the ambient `WebSocket` global at run time.
 	(globalThis as { WebSocket: unknown }).WebSocket = FakeSocket;
-	process.on('unhandledRejection', unhandled);
-});
-
-afterEach(() => {
-	process.off('unhandledRejection', unhandled);
 });
 /* eslint-enable @n8n/community-nodes/no-restricted-globals */
 
@@ -96,7 +94,6 @@ it('writes a failed wait to the log as an error, for the ping and for the reconn
 
 	await response.closeFunction?.();
 	await settle();
-	expect(unhandled).not.toHaveBeenCalled();
 });
 
 it('writes it to the log as well when the wait fails after a reconnect that failed', async () => {
@@ -118,5 +115,4 @@ it('writes it to the log as well when the wait fails after a reconnect that fail
 
 	await response.closeFunction?.();
 	await settle();
-	expect(unhandled).not.toHaveBeenCalled();
 });

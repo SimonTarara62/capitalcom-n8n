@@ -234,10 +234,12 @@ export class CapitalComTrigger implements INodeType {
 		// The ping loop and the pause before a reconnect are started without being awaited.
 		// If their wait fails, that is neither left as an unhandled rejection in n8n's
 		// process nor taken for an abort: it is written to the log, and that loop ends.
+		// After a failed ping wait the connection is still open, and a later close starts a
+		// reconnect of its own, so the message claims no more than the one step.
 		const reportFailedWait = (error: unknown): void => {
 			const reason = error instanceof Error ? error.message : String(error);
 			this.logger.error(
-				`Capital.com Trigger no longer pings or reconnects: a wait failed (${reason})`,
+				`Capital.com Trigger: a wait failed (${reason}), so the ping or reconnect it was for will not happen`,
 			);
 		};
 

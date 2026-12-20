@@ -73,9 +73,11 @@ const USED = [...new Set(USES.flatMap((use) => use.names))].sort();
 // by hand only. This file is left out: it holds samples of compiled code as text.
 // eslint-disable-next-line @n8n/community-nodes/no-restricted-globals
 const TEST_SOURCES = sourcesIn(join(ROOT, 'tests')).filter((file) => file !== __filename);
-const USED_BY_TESTS = [
-	...new Set(TEST_SOURCES.flatMap((file) => usesIn(compiled(file)).names)),
-].sort();
+const TEST_USES = TEST_SOURCES.map((file) => ({
+	file: relative(ROOT, file),
+	...usesIn(compiled(file)),
+}));
+const USED_BY_TESTS = [...new Set(TEST_USES.flatMap((use) => use.names))].sort();
 
 describe('the list of what a compiled file reads from n8n-workflow', () => {
 	it('lists the names of a name-by-name import', () => {
@@ -134,10 +136,18 @@ describe('what the node reads from n8n-workflow at run time', () => {
 	});
 
 	it('finds the tests, the integration tests among them', () => {
-		expect(TEST_SOURCES.map((file) => relative(ROOT, file))).toEqual(
+		expect(TEST_USES.map((use) => use.file)).toEqual(
 			expect.arrayContaining(['tests/integration/stream.test.ts', 'tests/nodes/paths.test.ts']),
 		);
 		expect(USED_BY_TESTS.length).toBeGreaterThan(0);
+	});
+
+	// One test imports the package at run time and reads `NodeOperationError` from it, which
+	// every copy has. A new entry here is an import whose names this file cannot check.
+	it('knows every test that imports n8n-workflow in a form whose names cannot be listed', () => {
+		expect(TEST_USES.filter((use) => use.unlisted !== 0).map((use) => use.file)).toEqual([
+			'tests/nodes/node.test.ts',
+		]);
 	});
 
 	it.each(USED_BY_TESTS)(
