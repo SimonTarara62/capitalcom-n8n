@@ -41,9 +41,8 @@ All notable changes to this project are documented here. The format is based on
 ### Internal
 
 - The unit tests run against two copies of `n8n-workflow`: the one the package is built with
-  and the newest one in the lock file. CI also runs them against the copy the newest n8n
-  release uses and against the newest `n8n-workflow` on npm. A test lists what the built node
-  reads from `n8n-workflow` and fails when a copy does not have it.
+  and the newest one in the lock file. A test lists what the built node reads from
+  `n8n-workflow` and fails when a copy does not have it.
 - Development dependencies updated; this closes 34 Dependabot alerts, all of them in
   development dependencies. The package still has no runtime dependencies.
 

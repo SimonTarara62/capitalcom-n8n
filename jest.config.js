@@ -4,7 +4,7 @@
 // suite runs once against the root copy and once against the newest copy in the lock file.
 //
 // With N8N_WORKFLOW_DIR set to the directory of another copy, the suite runs against that
-// copy alone. CI uses this for the newest release on npm.
+// copy alone. This is for a run by hand, for example against the newest release on npm.
 const lock = require('./package-lock.json');
 
 const COPY = 'node_modules/n8n-workflow';

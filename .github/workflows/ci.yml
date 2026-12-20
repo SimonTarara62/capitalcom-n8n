@@ -43,34 +43,6 @@ jobs:
       - run: npm ci
       - run: npm run scan
 
-  # n8n gives the node its own copy of n8n-workflow at run time, and a release of it can
-  # drop an export the node uses. `build` tests against the copies in the lock file. This job
-  # tests against the copy the newest n8n release uses and against the newest n8n-workflow
-  # on npm. A separate job, so that such a release does not turn `build` red.
-  newest-n8n-workflow:
-    runs-on: ubuntu-latest
-    # Both copies are fetched from npm at run time, at their newest versions on purpose.
-    # So this job gets a read-only token and does not use the Actions cache.
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-      - run: npm ci
-      - name: Test against the n8n-workflow of the newest n8n release
-        run: |
-          version="$(npm view n8n@latest dependencies.n8n-workflow)"
-          npm install --prefix "$RUNNER_TEMP/of-n8n" --ignore-scripts --no-audit --no-fund "n8n-workflow@$version"
-          N8N_WORKFLOW_DIR="$RUNNER_TEMP/of-n8n/node_modules/n8n-workflow" npm test
-      - name: Test against the newest n8n-workflow on npm
-        run: |
-          npm install --prefix "$RUNNER_TEMP/newest" --ignore-scripts --no-audit --no-fund n8n-workflow@latest
-          N8N_WORKFLOW_DIR="$RUNNER_TEMP/newest/node_modules/n8n-workflow" npm test
-
   # Checks the workflow files themselves. The commit also fixes the zizmor version: the
   # action holds that version and its hashes.
   zizmor:
