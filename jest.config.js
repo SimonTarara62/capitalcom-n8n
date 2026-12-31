@@ -1,7 +1,9 @@
 // n8n gives the node its own copy of `n8n-workflow` at run time, so the copy this package
 // is built against is not the one a workflow runs on. The lock file holds several copies:
-// the development copy at the root, and newer ones that n8n's own tools pin. The whole
-// suite runs once against the root copy and once against the newest copy in the lock file.
+// the development copy at the root, newer ones that n8n's own tools pin, and an older
+// release that package.json takes in under the name `n8n-workflow-older`. The whole suite
+// runs once against each of the three: the older release, the root copy and the newest
+// copy in the lock file.
 //
 // With N8N_WORKFLOW_DIR set to the directory of another copy, the suite runs against that
 // copy alone. This is for a run by hand, for example against the newest release on npm.
@@ -10,6 +12,7 @@ const path = require('node:path');
 const lock = require('./package-lock.json');
 
 const COPY = 'node_modules/n8n-workflow';
+const OLDER = 'node_modules/n8n-workflow-older';
 
 /** @type {import('ts-jest').JestConfigWithTsJest} */
 const base = {
@@ -42,7 +45,18 @@ function copiesToTest() {
 		.map(([path, entry]) => ({ dir: `<rootDir>/${path}`, version: entry.version }));
 	const root = copies.find((copy) => copy.dir === `<rootDir>/${COPY}`);
 	const newest = copies.reduce((a, b) => (isNewer(b.version, a.version) ? b : a));
-	return newest.version === root.version ? [root] : [root, newest];
+	const older = lock.packages[OLDER] && {
+		dir: `<rootDir>/${OLDER}`,
+		version: lock.packages[OLDER].version,
+	};
+
+	// One run for each different version.
+	const seen = new Set();
+	return [older, root, newest].filter((copy) => {
+		if (!copy || seen.has(copy.version)) return false;
+		seen.add(copy.version);
+		return true;
+	});
 }
 
 module.exports = {
