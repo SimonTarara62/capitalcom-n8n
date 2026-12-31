@@ -33,9 +33,10 @@ All five must pass. `npm test` is fully offline — it uses injected fakes, so n
 Capital.com account is needed.
 
 `npm test` runs the suite twice: against the `n8n-workflow` the package is built with and
-against the newest copy in the lock file. n8n supplies its own copy at run time, and a newer
-one can lack an export an older one has. To run against any other copy, set
-`N8N_WORKFLOW_DIR` to its directory.
+against the newest copy in the lock file. The copy the package is built with follows the 2.x
+line of `n8n-workflow`, the line a current n8n release uses; the newest copy is the one n8n's
+build tool brings. n8n supplies its own copy at run time, and a newer one can lack an export
+an older one has. To run against any other copy, set `N8N_WORKFLOW_DIR` to its directory.
 
 ## Optional: live integration tests (demo only)
 
