@@ -93,7 +93,15 @@ describeLockFile('the copies of n8n-workflow the suite runs against', () => {
 			(candidate) => candidate.displayName === `n8n-workflow ${olderVersion}`,
 		);
 		expect(project).toBeDefined();
-		expect(directoryOf(project!)).toBe(join(ROOT, OLDER));
+		expect(resolve(directoryOf(project!))).toBe(join(ROOT, OLDER));
+	});
+
+	// n8n itself runs on the 2.x line of `n8n-workflow`, and the run against the development
+	// copy is the one that covers it. When this fails, the development copy moved to another
+	// major line, and no run covers the line n8n uses. Change the number only when n8n
+	// itself has moved.
+	it('keeps the development copy on the major line n8n runs on (2.x)', () => {
+		expect(parts(rootVersion)[0]).toBe(2);
 	});
 
 	it('runs once for each different version among these copies', () => {
