@@ -32,11 +32,12 @@ npm run scan      # n8n's scanner on the local package: no finding, no warning (
 All five must pass. `npm test` is fully offline — it uses injected fakes, so no
 Capital.com account is needed.
 
-`npm test` runs the suite twice: against the `n8n-workflow` the package is built with and
-against the newest copy in the lock file. The copy the package is built with follows the 2.x
-line of `n8n-workflow`, the line a current n8n release uses; the newest copy is the one n8n's
-build tool brings. n8n supplies its own copy at run time, and a newer one can lack an export
-an older one has. To run against any other copy, set `N8N_WORKFLOW_DIR` to its directory.
+`npm test` runs the suite three times, each time against another copy of `n8n-workflow`: an
+older release that `package.json` pins under the name `n8n-workflow-older`, the copy the
+package is built with, and the newest copy in the lock file, which n8n's build tool brings.
+n8n supplies its own copy at run time, and a newer one can lack an export an older one has.
+Releases older than the first copy are not tested. To run against any other copy, set
+`N8N_WORKFLOW_DIR` to its directory.
 
 ## Optional: live integration tests (demo only)
 
